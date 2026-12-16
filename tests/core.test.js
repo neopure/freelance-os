@@ -117,3 +117,34 @@ test('Total à étaler : 1 680 € de septembre à décembre = 420 € par mois'
   assert.equal(C.fixedTotal(s, 'perso', '2027-01'), 0);
   assert.equal(C.fixedYear(s, 2026, 'perso'), 1680);
 });
+
+test('Débits du mois : comptés dans les charges pro ou perso', () => {
+  const s = state({ fixed: [{ amount: 100, scope: 'perso' }] });
+  const m = s.months.length ? null : C.normalize({ months: [month('2026-12', { bnc: 1000, debits: [
+    { label: 'Prélèvement à la source', amount: 123 }, { label: 'Logiciel', amount: 30, scope: 'pro' }, { label: 'vide', amount: 0 }
+  ] })] }).months[0];
+  assert.equal(m.debits.length, 2);
+  assert.equal(m.debits[0].scope, 'perso');
+  const r = C.calc(s, m);
+  assert.equal(r.personal, 223);
+  assert.equal(r.expenses, 30);
+  assert.equal(r.debits, 153);
+  assert.equal(r.fixed, 100);
+  /* Le détail retombe exactement sur « dans ta poche » */
+  assert.equal(r.revenue - r.urssaf - r.fixed - r.debits - r.spent + r.vatDeduct, r.pocket);
+});
+
+test('Additions dans un champ', () => {
+  assert.equal(C.parseAmount('300+248'), 548);
+  assert.equal(C.parseAmount('1 200,50 - 30'), 1170.5);
+  assert.equal(C.parseAmount('548 €'), 548);
+  assert.equal(C.parseAmount(''), 0);
+  assert.ok(Number.isNaN(C.parseAmount('alert(1)')));
+});
+
+test('Recettes N-1 : le même mois de l’année d’avant si rien n’est saisi', () => {
+  const s = state({ months: [month('2025-12', { bnc: 900, cdd: 100 }), month('2026-12', { bnc: 500 })] });
+  const dec = s.months.find(m => m.month === '2026-12');
+  assert.equal(C.lastYearRevenue(s, dec), 1000);
+  assert.equal(C.lastYearRevenue(s, Object.assign({}, dec, { lastYear: 700 })), 700);
+});

@@ -67,6 +67,10 @@
       out.split = {};
       if (m.split && typeof m.split === 'object') Object.keys(m.split).forEach(function (k) { if (num(m.split[k])) out.split[k] = num(m.split[k]); });
       /* Case réellement déclarée ce mois-là, quand elle diffère du type habituel de l'activité. */
+      /* Débits ponctuels du mois, nommés (prélèvement à la source, régularisation…). */
+      out.debits = (Array.isArray(m.debits) ? m.debits : []).map(function (d) {
+        return { label: String(d && d.label || '').trim(), amount: num(d && d.amount), scope: d && d.scope === 'pro' ? 'pro' : 'perso' };
+      }).filter(function (d) { return d.amount; });
       out.kinds = {};
       if (m.kinds && typeof m.kinds === 'object') Object.keys(m.kinds).forEach(function (k) { if (KINDS[m.kinds[k]]) out.kinds[k] = m.kinds[k]; });
       return out;
@@ -134,8 +138,12 @@
     var vlContribution = state.vlEnabled ? Math.round(m.bnc * state.vlBncRate / 100) + Math.round(m.bic * state.vlBicRate / 100) : 0;
     var urssaf = bncContribution + bicContribution + cfpContribution + cciContribution + vlContribution;
     var revenue = m.bnc + m.bic + m.other + m.cdd + m.sacem;
-    var expenses = fixedTotal(state, 'pro', m.month) + m.variable + m.invest;
-    var personal = fixedTotal(state, 'perso', m.month) + m.personal;
+    var fixedPro = fixedTotal(state, 'pro', m.month), fixedPerso = fixedTotal(state, 'perso', m.month);
+    var debits = Array.isArray(m.debits) ? m.debits : [];
+    var debitsPro = sum(debits, function (d) { return d.scope === 'pro' ? num(d.amount) : 0; });
+    var debitsPerso = sum(debits, function (d) { return d.scope === 'pro' ? 0 : num(d.amount); });
+    var expenses = fixedPro + m.variable + m.invest + debitsPro;
+    var personal = fixedPerso + m.personal + debitsPerso;
     /* Recettes saisies HT : la TVA collectée est encaissée en plus puis reversée, elle ne touche pas « dans ta poche ».
        Dépenses saisies TTC : la TVA déductible récupérée allège leur coût réel. */
     var vat = m.vatCollected - m.vatDeduct;
@@ -144,7 +152,9 @@
     return {
       revenue: revenue, micro: micro, expenses: expenses, proCost: proCost, personal: personal, vat: vat, vatCollected: m.vatCollected, vatDeduct: m.vatDeduct,
       bncContribution: bncContribution, bicContribution: bicContribution, cfpContribution: cfpContribution, cciContribution: cciContribution, vlContribution: vlContribution,
-      urssaf: urssaf, net: net, pocket: net - personal
+      urssaf: urssaf, net: net, pocket: net - personal,
+      /* Détail pour expliquer « dans ta poche ». */
+      fixed: fixedPro + fixedPerso, debits: debitsPro + debitsPerso, spent: m.variable + m.invest + m.personal
     };
   }
   /* Montant saisi par activité ; « ~bnc » garde la part d'une case non rattachée à une activité. */
@@ -157,6 +167,20 @@
     return state.activities.map(function (a) {
       return { activity: a, total: sum(months, function (m) { return num(m.split && m.split[a.id]); }) };
     });
+  }
+  /* Recettes du même mois l'année d'avant : la saisie manuelle si elle existe, sinon le mois N-1 déjà dans l'app. */
+  function lastYearRevenue(state, m) {
+    if (num(m.lastYear) > 0) return num(m.lastYear);
+    var key = (Number(m.month.slice(0, 4)) - 1) + m.month.slice(4);
+    var prev = state.months.find(function (x) { return x.month === key; });
+    return prev ? calc(state, prev).revenue : 0;
+  }
+  /* Calcul simple tapé dans un champ : « 300+248 », « 1 200,50 - 30 ». Rien d'autre n'est évalué. */
+  function parseAmount(text) {
+    var s = String(text == null ? '' : text).replace(/[\s\u00a0€]/g, '').replace(/,/g, '.');
+    if (!s) return 0;
+    if (!/^[-+]?\d*\.?\d+([-+]\d*\.?\d+)*$/.test(s)) return NaN;
+    return Math.round((s.match(/[-+]?\d*\.?\d+/g) || []).reduce(function (t, x) { return t + Number(x); }, 0) * 100) / 100;
   }
   function monthsOfYear(state, year) { return state.months.filter(function (m) { return m.month.slice(0, 4) === String(year); }); }
   function years(state) {
@@ -372,7 +396,7 @@
     KINDS: KINDS, splitTotals: splitTotals, activityTotals: activityTotals,
     normalize: normalize, sortMonths: sortMonths, load: load, persist: persist,
     monthlyAmount: monthlyAmount, periodMonths: periodMonths, fixedActive: fixedActive, fixedTotal: fixedTotal, fixedYear: fixedYear, calc: calc, monthsOfYear: monthsOfYear, years: years,
-    yearSummary: yearSummary, threshold: threshold, urssafUpcoming: urssafUpcoming, vatSchedule: vatSchedule, forecast: forecast,
+    yearSummary: yearSummary, lastYearRevenue: lastYearRevenue, parseAmount: parseAmount, threshold: threshold, urssafUpcoming: urssafUpcoming, vatSchedule: vatSchedule, forecast: forecast,
     bricksMetrics: bricksMetrics, bricksProjection: bricksProjection, parseBricksRows: parseBricksRows
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

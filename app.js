@@ -246,7 +246,7 @@ function viewDashboard() {
   if (!m) return emptyState('Aucun mois saisi pour l’instant', '<button class="btn" data-action="new-month" data-demo-lock>' + icon('plus') + 'Saisir mon premier mois</button>');
   var t = C.calc(state, m), year = m.month.slice(0, 4), y = C.yearSummary(state, year), due = C.urssafUpcoming(state);
   var goal = state.monthlyGoal, share = t.revenue ? t.pocket / t.revenue * 100 : 0;
-  var n1 = m.lastYear > 0 ? (t.revenue / m.lastYear - 1) * 100 : null;
+  var ly = C.lastYearRevenue(state, m), n1 = ly > 0 ? (t.revenue / ly - 1) * 100 : null;
   var chips = [['Micro', y.micro], ['CDD / CDI', y.cdd], ['SACEM', y.sacem], ['Autres', y.other]].filter(function (c, i) { return i === 0 || c[1] > 0; });
   var urgent = due.total > 0 && due.days <= 7;
   var monthsKeys = []; for (var i = 1; i <= 12; i++) monthsKeys.push(year + '-' + String(i).padStart(2, '0'));
@@ -454,9 +454,36 @@ function closeSheet() { var m = q('.modal'); if (m) m.remove(); document.removeE
 function escClose(e) { if (e.key === 'Escape') closeSheet(); }
 function field(name, label, value, opts) {
   opts = opts || {};
-  return '<div class="field' + (opts.full ? ' full' : '') + '"><label for="f-' + name + '">' + label + '</label><input id="f-' + name + '" name="' + name + '" type="' + (opts.type || 'number') + '"' + (opts.type === 'month' || opts.type === 'text' || opts.type === 'date' ? '' : ' inputmode="decimal" step="0.01" min="0"') + ' value="' + esc(value === 0 && !opts.keepZero ? '' : value) + '" placeholder="' + esc(opts.placeholder || (opts.type ? '' : '0')) + '"' + (opts.required ? ' required' : '') + '></div>';
+  return '<div class="field' + (opts.full ? ' full' : '') + '"><label for="f-' + name + '">' + label + '</label><input id="f-' + name + '" name="' + name + '" type="' + (opts.type || 'text') + '"' + (opts.type ? '' : ' inputmode="decimal" autocomplete="off" data-calc') + ' value="' + esc(value === 0 && !opts.keepZero ? '' : value) + '" placeholder="' + esc(opts.placeholder || (opts.type ? '' : '0')) + '"' + (opts.required ? ' required' : '') + '></div>';
 }
-function val(form, name) { var el = form.elements[name]; var v = Number(String(el ? el.value : '').replace(',', '.')); return Number.isFinite(v) ? v : 0; }
+function val(form, name) { var el = form.elements[name]; var v = C.parseAmount(el ? el.value : ''); return Number.isFinite(v) ? v : 0; }
+/* En quittant un champ montant, « 300+248 » devient « 548 ». */
+document.addEventListener('focusout', function (e) {
+  var el = e.target;
+  if (!el.matches || !el.matches('[data-calc]') || !/\d\s*[-+]\s*\d/.test(el.value)) return;
+  var v = C.parseAmount(el.value);
+  if (Number.isFinite(v)) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }
+});
+
+/* Débit ponctuel du mois : libellé, montant, pro ou perso. */
+var debitSeq = 0;
+function debitRow(d) {
+  d = d || { label: '', amount: 0, scope: 'perso' };
+  var i = ++debitSeq;
+  return '<div class="act-row debit-row" data-debit><input type="text" data-debit-label value="' + esc(d.label) + '" placeholder="Ex. Prélèvement à la source" aria-label="Libellé du débit">' +
+    '<input type="text" inputmode="decimal" autocomplete="off" data-calc data-debit-amount value="' + esc(d.amount || '') + '" placeholder="0 €" aria-label="Montant">' +
+    '<input type="hidden" name="debit-scope-' + i + '" data-debit-scope value="' + d.scope + '"><div class="segmented small" data-seg="debit-scope-' + i + '">' +
+    [['perso', 'Perso'], ['pro', 'Pro']].map(function (o) { return '<button type="button" data-v="' + o[0] + '" class="' + (o[0] === d.scope ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+    '<button type="button" class="act-del" data-debit-del aria-label="Retirer ce débit">×</button></div>';
+}
+/* « Dans ta poche » expliqué ligne par ligne. */
+function pocketDetail(t, monthId) {
+  var line = function (label, value, sign) { return value ? '<div><span>' + label + '</span><b>' + (sign < 0 ? '− ' : '+ ') + money(value) + '</b></div>' : ''; };
+  return line('Recettes', t.revenue, 1) + line('URSSAF', t.urssaf, -1) + line('Charges fixes du mois', t.fixed, -1) + line('Débits', t.debits, -1) +
+    line('Dépenses', t.spent, -1) + line('TVA récupérée', t.vatDeduct, 1) +
+    '<div class="total"><span>Dans ta poche</span><b>' + money(t.pocket) + '</b></div>' +
+    (monthId === C.monthKey() ? '<p>Mois en cours : il n’est pas encore terminé.</p>' : '');
+}
 
 function openMonth(id) {
   var existing = state.months.find(function (m) { return m.id === id; });
@@ -466,8 +493,10 @@ function openMonth(id) {
   var body = '<div class="fields">' + FOSUI.monthField('month', 'Mois', m.month, true) + '</div>' +
     '<div class="group group-link">' + (state.vatEnabled ? 'Recettes HT' : 'Recettes') + '<button type="button" class="link" data-acts>' + (state.activities.length ? 'Mes activités' : 'Détailler par activité') + '</button></div>' + revenueFields(m) +
     '<div class="group">Dépenses du mois</div><div class="fields">' + field('variable', state.vatEnabled ? 'Dépenses pro TTC' : 'Dépenses pro', m.variable) + field('invest', 'Achat / investissement pro', m.invest) + field('personal', 'Dépenses perso', m.personal, { full: true }) + '</div>' +
+    '<div class="group group-link">Débits du mois<button type="button" class="link" data-debit-add>+ Ajouter un débit</button></div><div data-debits>' + (m.debits || []).map(debitRow).join('') + '</div>' +
     (state.vatEnabled ? '<div class="group">TVA</div><div class="fields">' + field('vatCollected', 'TVA collectée (' + rate(state.vatRate) + ' du HT)', m.vatCollected) + field('vatDeduct', 'TVA déductible (achats pro)', m.vatDeduct) + '</div>' : '') +
-    '<div class="group">Comparaison</div><div class="fields">' + field('lastYear', 'Recettes du même mois N-1', m.lastYear, { full: true }) + '</div>';
+    '<div class="group">Comparaison</div><div class="fields">' + field('lastYear', 'Recettes du même mois N-1', m.lastYear, { full: true, placeholder: '0' }) + '</div>' +
+    '<div class="group">Calcul du mois</div><div class="pocket-detail" data-detail></div>';
   var foot = '<div class="preview">Dans ta poche<b data-preview>—</b></div>' + (existing ? '<button type="button" class="btn danger" data-delete>Supprimer</button>' : '') + '<button class="btn" type="submit">Enregistrer</button>';
   openSheet(existing ? monthName(m.month) : 'Nouveau mois', body, foot, function (form) {
     var read = function () {
@@ -488,12 +517,16 @@ function openMonth(id) {
       /* TVA désactivée : on garde ce qui a été saisi plutôt que de l'effacer. */
       d.vatCollected = state.vatEnabled ? val(form, 'vatCollected') : m.vatCollected;
       d.vatDeduct = state.vatEnabled ? val(form, 'vatDeduct') : m.vatDeduct;
+      d.debits = Array.prototype.map.call(form.querySelectorAll('[data-debit]'), function (row) {
+        return { label: q('[data-debit-label]', row).value.trim(), amount: C.parseAmount(q('[data-debit-amount]', row).value) || 0, scope: q('[data-debit-scope]', row).value };
+      }).filter(function (x) { return x.amount > 0; });
       d.other = 0; d.pocket = 0;
       d.month = d.id = form.elements.month.value;
       return d;
     };
     var preview = function () {
-      var d = read(); q('[data-preview]', form).textContent = money(C.calc(state, d).pocket);
+      var d = read(), t = C.calc(state, d); q('[data-preview]', form).textContent = money(t.pocket);
+      q('[data-detail]', form).innerHTML = pocketDetail(t, d.month);
       var sum = q('[data-kind-sum]', form);
       if (sum) sum.innerHTML = Object.keys(C.KINDS).filter(function (k) { return d[k]; }).map(function (k) { return '<span class="kind k-' + k + '">' + C.KINDS[k] + '</span> ' + money(d[k]); }).join('<i></i>') || 'Aucune recette';
     };
@@ -507,6 +540,13 @@ function openMonth(id) {
       Object.keys(C.KINDS).forEach(function (k) { var el = form.elements['rest-' + k]; if (el) el.value = Math.max(0, Math.round((declared[k] - alloc[k]) * 100) / 100) || ''; });
     };
     form.addEventListener('click', function (e) {
+      if (e.target.closest('[data-debit-add]')) {
+        q('[data-debits]', form).insertAdjacentHTML('beforeend', debitRow());
+        var rows = form.querySelectorAll('[data-debit-label]'); rows[rows.length - 1].focus();
+        return;
+      }
+      var del = e.target.closest('[data-debit-del]');
+      if (del) { del.closest('[data-debit]').remove(); preview(); return; }
       var t = e.target.closest('[data-kind-for]'); if (!t) return;
       e.preventDefault();
       var input = form.elements['kind-' + t.dataset.kindFor], a = state.activities.find(function (x) { return x.id === t.dataset.kindFor; });
@@ -522,7 +562,14 @@ function openMonth(id) {
       if (vatTouched) return;
       var d = read(); el.value = Math.round((d.bnc + d.bic) * state.vatRate) / 100 || '';
     };
-    form.addEventListener('input', function (e) { rebalance(e); autoVat(e); preview(); }); autoVat(); preview();
+    /* N-1 : sans saisie manuelle, le montant vient du même mois de l'année d'avant, affiché en indication. */
+    var autoN1 = function () {
+      var el = form.elements.lastYear, key = form.elements.month.value;
+      if (!el || !/^\d{4}-\d{2}$/.test(key)) return;
+      var auto = C.lastYearRevenue(state, { month: key, lastYear: 0 });
+      el.placeholder = auto ? 'Automatique : ' + money(auto) : '0';
+    };
+    form.addEventListener('input', function (e) { rebalance(e); autoVat(e); if (e.target === form.elements.month) autoN1(); preview(); }); autoVat(); autoN1(); preview();
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var d = read();
@@ -554,20 +601,29 @@ function kindChip(k) { return '<span class="kind k-' + k + '">' + C.KINDS[k] + '
 function revenueFields(m) {
   if (!state.activities.length) return '<div class="fields">' + field('bnc', 'CA BNC', m.bnc) + field('bic', 'CA BIC', m.bic) + field('cdd', 'CDD / CDI', m.cdd) + field('sacem', 'Droits SACEM', m.sacem) + '</div>';
   var split = m.split || {}, kinds = m.kinds || {}, known = C.splitTotals(state, Object.assign({}, split, { '~bnc': 0, '~bic': 0, '~cdd': 0, '~sacem': 0 }), kinds);
-  var html = state.activities.map(function (a) {
+  /* Activités récentes d'abord : utilisées ce mois-ci ou dans les 3 mois saisis avant. Les autres sont repliées. */
+  var before = state.months.filter(function (x) { return x.month < m.month; }).slice(0, 3);
+  var recent = function (a) { return C.num(split[a.id]) || before.some(function (x) { return C.num(x.split && x.split[a.id]); }); };
+  var shown = state.activities.filter(recent);
+  if (!shown.length) shown = state.activities;
+  var folded = state.activities.filter(function (a) { return shown.indexOf(a) === -1; });
+  var actField = function (a) {
     var k = kinds[a.id] || a.kind;
     /* BNC et BIC : un clic sur la pastille change la case déclarée pour ce mois seulement. */
     var chip = a.kind === 'bnc' || a.kind === 'bic'
       ? '<button type="button" class="kind k-' + k + ' kind-toggle' + (k !== a.kind ? ' moved' : '') + '" data-kind-for="' + a.id + '" title="Case déclarée ce mois-ci">' + C.KINDS[k] + '</button>'
       : kindChip(a.kind);
     return field('act-' + a.id, esc(a.label) + chip + '<input type="hidden" name="kind-' + a.id + '" value="' + k + '">', C.num(split[a.id]));
-  }).join('');
+  };
+  var html = shown.map(actField).join('');
   /* Une somme saisie avant le détail par activité reste visible, rattachée à sa case. */
   Object.keys(C.KINDS).forEach(function (k) {
     var rest = Math.round((m[k] - known[k]) * 100) / 100;
     if (rest > 0) html += field('rest-' + k, 'Non détaillé' + kindChip(k), rest);
   });
-  return '<div class="fields acts">' + html + '</div><div class="kind-sum" data-kind-sum></div>';
+  return '<div class="fields acts">' + html + '</div>' +
+    (folded.length ? '<details class="acts-more"><summary>+ Autre activité <span>(' + folded.map(function (a) { return esc(a.label); }).join(', ') + ')</span></summary><div class="fields acts">' + folded.map(actField).join('') + '</div></details>' : '') +
+    '<div class="kind-sum" data-kind-sum></div>';
 }
 var KIND_OPTIONS = [['bnc', 'BNC'], ['bic', 'BIC'], ['cdd', 'CDD / CDI'], ['sacem', 'SACEM']];
 function activityRow(a, i) {
