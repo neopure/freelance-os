@@ -480,7 +480,7 @@ function debitRow(d) {
 function pocketDetail(t, monthId) {
   var line = function (label, value, sign) { return value ? '<div><span>' + label + '</span><b>' + (sign < 0 ? '− ' : '+ ') + money(value) + '</b></div>' : ''; };
   return line('Recettes', t.revenue, 1) + line('URSSAF', t.urssaf, -1) + line('Charges fixes du mois', t.fixed, -1) + line('Débits', t.debits, -1) +
-    line('Dépenses', t.spent, -1) + line('TVA récupérée', t.vatDeduct, 1) +
+    line('Dépenses', t.spent, -1) + line('TVA récupérée', t.vatDeduct, 1) + line('Autres rentrées (hors activité)', t.extra, 1) +
     '<div class="total"><span>Dans ta poche</span><b>' + money(t.pocket) + '</b></div>' +
     (monthId === C.monthKey() ? '<p>Mois en cours : il n’est pas encore terminé.</p>' : '');
 }

@@ -10,8 +10,11 @@
     'Carburant (essence, gasoil)', 'Transport', 'Santé', 'Abonnements & téléphone', 'Maison', 'Banque & frais', 'Impôts & taxes', 'Autre'];
   var PRO_CATEGORIES = ['Pro · Logiciels & abonnements', 'Pro · Matériel & équipement', 'Pro · Carburant (essence, gasoil)', 'Pro · Déplacements', 'Pro · Repas & réception',
     'Pro · Communication & publicité', 'Pro · Formation', 'Pro · Sous-traitance', 'Pro · Banque & assurance pro', 'Pro · Téléphone & internet', 'Pro · Autre'];
+  /* Argent qui rentre hors activité : compté dans ta poche, jamais dans ton CA ni l'URSSAF. */
+  var INCOME_CATEGORIES = ['Rentrée · Vente d’objets (Leboncoin, Vinted…)', 'Rentrée · Remboursement d’un proche', 'Rentrée · Cadeau reçu',
+    'Rentrée · Remboursement santé (CPAM, mutuelle)', 'Rentrée · Aides & allocations (CAF…)', 'Rentrée · Impôts remboursés', 'Rentrée · Autre'];
   function isPro(action) { return /pro$/.test(action || ''); }
-  function categoriesFor(action) { return isPro(action) ? PRO_CATEGORIES : CATEGORIES; }
+  function categoriesFor(action) { return action === 'income' ? INCOME_CATEGORIES : isPro(action) ? PRO_CATEGORIES : CATEGORIES; }
   /* Première idée de catégorie d'après des enseignes courantes ; modifiable, et retenue ensuite par la règle. */
   var GUESS = [
     [/SUPER U|HYPER U|CARREFOUR|LIDL|AUCHAN|LECLERC|INTERMARCHE|MONOPRIX|FRANPRIX|CASINO|PICARD|BIOCOOP|GRAND FRAIS/, 'Courses'],
@@ -33,12 +36,18 @@
     [/BOUYGUES|ORANGE|SFR|FREE/, 'Pro · Téléphone & internet'],
     [/THOMANN|BOULANGER|DARTY|LDLC|FNAC/, 'Pro · Matériel & équipement']
   ];
+  var GUESS_INCOME = [
+    [/LEBONCOIN|LE BON COIN|VINTED|BACK ?MARKET|EBAY/, 'Rentrée · Vente d’objets (Leboncoin, Vinted…)'],
+    [/CPAM|AMELI|MUTUELLE|MSP|HARMONIE|ALAN/, 'Rentrée · Remboursement santé (CPAM, mutuelle)'],
+    [/\bCAF\b|ALLOCATION|FRANCE TRAVAIL|POLE EMPLOI/, 'Rentrée · Aides & allocations (CAF…)'],
+    [/DIRECTION GENERALE|DGFIP|TRESOR PUBLIC/, 'Rentrée · Impôts remboursés']
+  ];
   function guessCategory(key, action) {
-    var list = isPro(action) ? GUESS_PRO : GUESS;
+    var list = action === 'income' ? GUESS_INCOME : isPro(action) ? GUESS_PRO : GUESS;
     for (var i = 0; i < list.length; i++) if (list[i][0].test(key + ' ')) return list[i][1];
     return '';
   }
-  var ACTION_NEEDS_CATEGORY = { perso: 1, pro: 1, 'debit-perso': 1, 'debit-pro': 1, 'refund-perso': 1, 'refund-pro': 1 };
+  var ACTION_NEEDS_CATEGORY = { income: 1, perso: 1, pro: 1, 'debit-perso': 1, 'debit-pro': 1, 'refund-perso': 1, 'refund-pro': 1 };
 
   function fixedLabel(id) { var f = state.fixed.find(function (x) { return x.id === id; }); return f ? f.label : ''; }
   function shortDate(d) { return d.slice(8, 10) + '/' + d.slice(5, 7); }
@@ -49,7 +58,8 @@
     draft = draft || {};
     return parsed.lines.map(function (l) {
       /* Virements émis (vers un autre compte, un proche…) : à redemander chaque mois, donc pas retenus par défaut. */
-      var transfer = l.amount < 0 && /^VIR(EMENT)?\b/.test(l.key) && !/PERMANENT/.test(l.key);
+      /* Virements reçus (d'une personne, d'une vente…) : ponctuels, pas retenus par défaut non plus. */
+      var transfer = (l.amount < 0 && /^VIR(EMENT)?\b/.test(l.key) && !/PERMANENT/.test(l.key)) || l.amount > 0;
       var line = Object.assign({}, l, { action: '', category: '', fixedId: '', debitLabel: '', origin: '', retain: !transfer, done: state.bankSeen.indexOf(l.id) !== -1 });
       if (line.done) return line;
       /* Choix déjà faits sur cette ligne lors d'une séance précédente : ils priment. */
@@ -118,7 +128,7 @@
         var planned = f0 ? C.monthlyAmount(f0) : 0;
         if (f0 && Math.abs(planned - Math.abs(l.amount)) >= 0.005) controls += '<small class="bk-gap">Prévu ' + money(planned) + ' · prélevé ' + money(Math.abs(l.amount)) + '</small>';
       }
-      if (ACTION_NEEDS_CATEGORY[l.action]) controls += '<select data-bk="category" aria-label="Catégorie">' + opt('', isPro(l.action) ? 'Catégorie pro…' : 'Catégorie…', l.category) + categoriesFor(l.action).map(function (c) { return opt(c, c.replace(/^Pro · /, ''), l.category); }).join('') + '</select>';
+      if (ACTION_NEEDS_CATEGORY[l.action]) controls += '<select data-bk="category" aria-label="Catégorie">' + opt('', isPro(l.action) ? 'Catégorie pro…' : 'Catégorie…', l.category) + categoriesFor(l.action).map(function (c) { return opt(c, c.replace(/^(Pro|Rentrée) · /, ''), l.category); }).join('') + '</select>';
       if (l.action && l.action.indexOf('debit') === 0) controls += '<input type="text" data-bk="debitLabel" value="' + esc(l.debitLabel) + '" placeholder="Nom du débit (ex. ' + esc(l.label.slice(0, 24)) + ')">';
       if (l.action) controls += '<label class="bk-retain"><input type="checkbox" data-bk="retain"' + (l.retain ? ' checked' : '') + '> Retenir pour les prochains relevés</label>';
     }
@@ -242,18 +252,21 @@
   /* ---------- Bilan mensuel ---------- */
   /* Dépenses d'un mois d'après les lignes du relevé : remboursements déduits, charges fixes à part. */
   function monthSpending(m) {
-    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {}, indy = 0;
+    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {}, indy = 0, income = {}, incomeTotal = 0, fromSavings = 0, toSavings = 0;
     lines.forEach(function (l) {
       var a = Math.abs(l.amount);
       if (l.action === 'fixed') { fixed += a; return; }
       if (l.action === 'ignore') return;
       if (l.action === 'indy') { indy += l.amount; return; }
+      if (l.action === 'from-savings') { fromSavings += Math.abs(l.amount); return; }
+      if (l.action === 'to-savings') { toSavings += Math.abs(l.amount); return; }
+      if (l.action === 'income') { var ic = (l.category || 'Rentrée · Autre').replace(/^Rentrée · /, ''); income[ic] = (income[ic] || 0) + Math.abs(l.amount); incomeTotal += Math.abs(l.amount); return; }
       var sign = l.action.indexOf('refund') === 0 ? -1 : 1, c = l.category || 'Autre';
       cats[c] = (cats[c] || 0) + sign * a;
       if (sign > 0) { var key = C.bankKey(l.label).replace(/^(CB|PRLV SEPA|VIR INST|VIR SEPA|VIREMENT) /, ''); merchants[key] = merchants[key] || { label: key, total: 0, count: 0 }; merchants[key].total += a; merchants[key].count++; }
     });
     var total = Object.keys(cats).reduce(function (s, k) { return s + cats[k]; }, 0);
-    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length, indy: indy };
+    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length, indy: indy, income: income, incomeTotal: incomeTotal, fromSavings: fromSavings, toSavings: toSavings };
   }
   function resumeButton(monthKey) {
     var p = (state.bankPending || []).find(function (x) { return !monthKey || (x.months || []).indexOf(monthKey) !== -1; });
@@ -296,6 +309,10 @@
       '<div class="year-figs"><div><span class="label">Dépenses courantes</span><b>' + money0(cur.total) + '</b>' + (avgTotal !== null ? '<small>' + delta(cur.total, avgTotal) + ' vs moyenne</small>' : '') + '</div>' +
       '<div><span class="label">Charges fixes prélevées</span><b>' + money0(cur.fixed) + '</b></div><div><span class="label">Total sorti</span><b>' + money0(cur.total + cur.fixed) + '</b></div>' +
       (cur.indy ? '<div><span class="label">Versé par Indy</span><b>' + money0(cur.indy) + '</b><small>pour info, non compté</small></div>' : '') + '</div>' +
+      (cur.incomeTotal || cur.fromSavings || cur.toSavings ? '<div class="bk-money">' +
+        (cur.incomeTotal ? '<div><span>Autres rentrées</span><b>+ ' + money0(cur.incomeTotal) + '</b><small>' + Object.keys(cur.income).map(function (k) { return esc(k) + ' ' + money0(cur.income[k]); }).join(' · ') + '</small></div>' : '') +
+        (cur.fromSavings ? '<div><span>Pris sur l’épargne</span><b>' + money0(cur.fromSavings) + '</b><small>non compté</small></div>' : '') +
+        (cur.toSavings ? '<div><span>Mis de côté</span><b>' + money0(cur.toSavings) + '</b><small>non compté</small></div>' : '') + '</div>' : '') +
       '<div class="hbars bk-bars">' + list.map(function (x) {
         return '<div class="hbar"><span>' + esc(x.label) + '</span><i><b data-w="' + Math.max(3, x.value / max * 100) + '"></b></i><strong>' + money0(x.value) + ' ' + delta(x.value, x.avg) + '</strong></div>';
       }).join('') + '</div>' +

@@ -4,7 +4,8 @@
   'use strict';
 
   var KEY = 'neopure-finance-v1';
-  var MONTH_FIELDS = ['bnc', 'bic', 'other', 'cdd', 'sacem', 'pocket', 'variable', 'personal', 'invest', 'vatCollected', 'vatDeduct', 'lastYear'];
+  /* extraIncome : rentrées perso hors activité (vente d'un objet, remboursement d'un proche…) : dans la poche, jamais dans le CA. */
+  var MONTH_FIELDS = ['bnc', 'bic', 'other', 'cdd', 'sacem', 'pocket', 'variable', 'personal', 'invest', 'vatCollected', 'vatDeduct', 'lastYear', 'extraIncome'];
   /* Chaque activité déclarée alimente une case de la déclaration. */
   var KINDS = { bnc: 'BNC', bic: 'BIC', cdd: 'CDD / CDI', sacem: 'SACEM' };
   var DEFAULT_SHORTCUTS = [
@@ -164,7 +165,7 @@
     return {
       revenue: revenue, micro: micro, expenses: expenses, proCost: proCost, personal: personal, vat: vat, vatCollected: m.vatCollected, vatDeduct: m.vatDeduct,
       bncContribution: bncContribution, bicContribution: bicContribution, cfpContribution: cfpContribution, cciContribution: cciContribution, vlContribution: vlContribution,
-      urssaf: urssaf, net: net, pocket: net - personal,
+      urssaf: urssaf, net: net, pocket: net - personal + num(m.extraIncome), extra: num(m.extraIncome),
       /* Détail pour expliquer « dans ta poche ». */
       fixed: fixedPro + fixedPerso, debits: debitsPro + debitsPerso, spent: m.variable + m.invest + m.personal
     };
@@ -183,7 +184,8 @@
   /* ---------- Relevé bancaire (CSV LCL) ---------- */
   var BANK_ACTIONS = {
     perso: 'Dépense perso', pro: 'Dépense pro', 'debit-perso': 'Débit perso', 'debit-pro': 'Débit pro',
-    fixed: 'Charge fixe déjà comptée', ignore: 'Ne pas compter', indy: 'Virement Indy (non compté)', 'refund-perso': 'Remboursement perso', 'refund-pro': 'Remboursement pro'
+    fixed: 'Charge fixe déjà comptée', ignore: 'Ne pas compter',
+    income: 'Rentrée d’argent perso (vente, remboursement d’un proche…)', 'from-savings': 'Vient de mon épargne (non compté)', 'to-savings': 'Mis de côté sur mon épargne (non compté)', indy: 'Virement Indy (non compté)', 'refund-perso': 'Remboursement perso', 'refund-pro': 'Remboursement pro'
   };
   /* Libellé ramené à sa partie stable : sans accents, dates, références numériques ni espaces doubles. */
   function bankKey(label) {
@@ -227,7 +229,7 @@
     return pool.every(function (r) { return r.action === first.action && r.label === first.label && r.fixedId === first.fixedId && r.category === first.category; }) ? first : null;
   }
   /* Actions possibles selon le sens de la ligne. */
-  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'ignore'] : ['ignore', 'indy', 'refund-perso', 'refund-pro']; }
+  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'to-savings', 'ignore'] : ['income', 'from-savings', 'indy', 'refund-perso', 'refund-pro', 'ignore']; }
   /* Montants qu'une charge fixe peut réellement prélever : mensuelle = son montant ;
      annuelle = en une fois ou par douzièmes ; « total à étaler » = une échéance. */
   function fixedPayments(f) {
@@ -258,12 +260,13 @@
       var l = lines[i];
       if (bankActionsFor(l).indexOf(l.action) === -1) return { error: 'Une ligne n’est pas classée : rien n’a été importé.' };
       if (state.bankSeen.indexOf(l.id) !== -1) continue;
-      var g = byMonth[l.month] = byMonth[l.month] || { personal: 0, variable: 0, debits: [], lines: [] };
+      var g = byMonth[l.month] = byMonth[l.month] || { personal: 0, variable: 0, extra: 0, debits: [], lines: [] };
       var a = Math.abs(l.amount);
       if (l.action === 'perso') g.personal += a;
       else if (l.action === 'pro') g.variable += a;
       else if (l.action === 'refund-perso') g.personal -= a;
       else if (l.action === 'refund-pro') g.variable -= a;
+      else if (l.action === 'income') g.extra += a;
       else if (l.action === 'fixed' && !state.fixed.some(function (f) { return f.id === l.fixedId; })) return { error: 'Une ligne est rattachée à une charge fixe qui n’existe plus : rien n’a été importé.' };
       else if (l.action === 'debit-perso' || l.action === 'debit-pro') g.debits.push({ label: l.debitLabel || l.label, amount: a, scope: l.action === 'debit-pro' ? 'pro' : 'perso' });
       g.lines.push({ date: l.date, label: l.label, amount: l.amount, action: l.action, category: l.category || '', fixedId: l.action === 'fixed' ? l.fixedId : undefined });
@@ -280,6 +283,7 @@
       if (!m) { m = normalize({ months: [emptyMonth(key)] }).months[0]; state.months.push(m); }
       m.personal = Math.round((num(m.personal) + g.personal) * 100) / 100;
       m.variable = Math.round((num(m.variable) + g.variable) * 100) / 100;
+      m.extraIncome = Math.round((num(m.extraIncome) + g.extra) * 100) / 100;
       m.debits = (m.debits || []).concat(g.debits);
       m.bankLines = (Array.isArray(m.bankLines) ? m.bankLines : []).concat(g.lines);
       if (source) m.imports = (Array.isArray(m.imports) ? m.imports : []).concat([source]);

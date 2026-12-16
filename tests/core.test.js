@@ -243,3 +243,22 @@ test('Relevé : virements Neopure Sounds marqués Indy, autres entrées à class
   assert.equal(s.months[0].bankLines.length, 2);
   assert.equal(C.calc(s, s.months[0]).revenue, 0); /* visible, jamais compté */
 });
+
+test('Relevé : rentrée perso dans la poche, jamais dans le CA ; épargne non comptée', () => {
+  const s = state({ months: [month('2026-11', { bnc: 1000 })] });
+  const csv = '01/11/2026;0;;00000 TEST\n29/11/2026;60;Virement;;;VIR INST Wero UN ACHETEUR;;\n30/11/2026;200;Virement;;;VIR LIVRET A;;\n30/11/2026;-50;Virement;;VIR VERS LIVRET;;;\n30/11/2026;210;;00000 TEST\n';
+  const p = C.parseBankCsv(csv);
+  assert.equal(p.balanceOk, true);
+  const before = C.calc(s, s.months[0]);
+  const r = C.applyBankImport(s, [
+    Object.assign({}, p.lines[0], { action: 'income', category: 'Rentrée · Vente d’objets (Leboncoin, Vinted…)' }),
+    Object.assign({}, p.lines[1], { action: 'from-savings' }),
+    Object.assign({}, p.lines[2], { action: 'to-savings' })
+  ]);
+  assert.ok(!r.error);
+  const after = C.calc(s, s.months[0]);
+  assert.equal(after.revenue, before.revenue);
+  assert.equal(after.urssaf, before.urssaf);
+  assert.equal(after.pocket - before.pocket, 60);
+  assert.equal(s.months[0].extraIncome, 60);
+});

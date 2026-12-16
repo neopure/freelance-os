@@ -101,8 +101,8 @@
         '<span class="m-date">' + esc(today) + '</span>' +
         '<p class="m-line">En ' + esc(monthOnly(m.month)) + ', il te reste</p>' +
         '<span class="m-big">' + n(t.pocket) + '</span>' +
-        '<p class="m-soft">dans ta poche, sur ' + money(t.revenue) + ' encaissés.</p>' +
-        '<div class="m-stats"><span><i>Charges</i><b>' + money0(t.proCost + t.personal) + '</b></span><span><i>URSSAF</i><b>' + money0(t.urssaf) + '</b></span><span><i>Total dépensé</i><b>' + money0(t.revenue - t.pocket) + '</b></span></div>' +
+        '<p class="m-soft">dans ta poche, sur ' + money(t.revenue) + ' encaissés' + (t.extra ? ' + ' + money(t.extra) + ' d’autres rentrées' : '') + '.</p>' +
+        '<div class="m-stats"><span><i>Charges</i><b>' + money0(t.proCost + t.personal) + '</b></span><span><i>URSSAF</i><b>' + money0(t.urssaf) + '</b></span><span><i>Total dépensé</i><b>' + money0(t.revenue + t.extra - t.pocket) + '</b></span></div>' +
       '</section>' +
       '<div class="modules stagger">' + urssaf + tva + goalMod + '</div>' +
       (window.FOSBank ? window.FOSBank.reportCard(m.month) : '') +
