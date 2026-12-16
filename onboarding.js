@@ -115,6 +115,8 @@
     state.vatEnabled = (form.querySelector('[name=vat]:checked') || {}).value === 'yes';
     state.monthlyGoal = num(form.monthly.value);
     state.goal = state.monthlyGoal * 12;
+    state.goals = state.goals || {};
+    state.goals[String(new Date().getFullYear())] = state.goal;
     state.n1AnnualRevenue = num(form.n1.value);
     CHARGES.forEach(function (c) {
       var id = 'setup-' + c.key, amount = num(form['charge-' + c.key].value), scope = form['scope-' + c.key].value;

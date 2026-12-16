@@ -262,3 +262,24 @@ test('Relevé : rentrée perso dans la poche, jamais dans le CA ; épargne non c
   assert.equal(after.pocket - before.pocket, 60);
   assert.equal(s.months[0].extraIncome, 60);
 });
+
+test('Objectifs par année : migration, année suivante, répartition et versement', () => {
+  const s = state({ goal: 42000, months: [month('2026-01', { bnc: 1000 }), month('2026-07', { bnc: 3000 })] });
+  assert.equal(s.goals['2026'], 42000);
+  assert.equal(C.goalFor(s, '2026'), 42000);
+  assert.equal(C.goalFor(s, '2027'), 42000); // en attendant le bilan
+  s.goals['2027'] = 48000;
+  assert.equal(C.goalFor(s, '2026'), 42000);
+  assert.equal(C.monthGoal(s, '2027-03'), 4000);
+  const w = C.seasonWeights(s, '2026', [8], true);
+  assert.equal(w[7], 0);
+  assert.ok(Math.abs(w.reduce((a, b) => a + b, 0) - 1) < 0.001);
+  assert.ok(w[6] > w[0]); // juillet plus fort que janvier
+  s.yearPlans['2027'] = { weights: w };
+  assert.equal(C.monthGoal(s, '2027-08'), 0);
+  const need = C.revenueForPay(s, 2000, '2027-01');
+  assert.ok(need > 2000);
+  const r = C.yearReview(s, '2026');
+  assert.equal(r.best.month, '2026-07');
+  assert.equal(r.revenue, 4000);
+});

@@ -335,19 +335,28 @@
     var smallTotal = small.reduce(function (s, l) { return s + Math.abs(l.amount); }, 0);
     if (small.length >= 5) tips.push({ c: 'Courses', title: 'Petites dépenses', amount: smallTotal, text: small.length + ' achats de moins de 20 €' });
     if (list[0] && list[0].label !== 'Autre' && list[0].value > cur.total * 0.3) tips.push({ c: list[0].label, title: list[0].label, amount: list[0].value, text: Math.round(list[0].value / cur.total * 100) + ' % de tes dépenses courantes' });
+    /* Limites fixées dans le bilan de fin d'année : un dépassement passe en tête. */
+    var planLimits = (C.planFor(state, monthKey.slice(0, 4)) || {}).catBudgets || {};
+    list.forEach(function (x) { if (planLimits[x.label] && x.value > planLimits[x.label]) tips.unshift({ c: x.label, title: x.label, amount: x.value, text: money0(x.value - planLimits[x.label]) + ' au-dessus de ta limite de ' + money0(planLimits[x.label]) }); });
+    var seenTip = {};
+    tips = tips.filter(function (t) { if (seenTip[t.title]) return false; seenTip[t.title] = true; return true; });
     var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.action !== 'to-savings' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
 
     var out = cur.total + cur.fixed, inn = cur.indy + cur.incomeTotal, rest = inn - out;
     var flowMax = Math.max(out, inn, 1);
     var pct = function (v, of) { return Math.max(0, Math.min(100, v / of * 100)); };
     var catRow = function (x) {
-      var st = catStyle(x.label);
-      return '<div class="bk-cat" style="--c:' + st.color + '">' + catBadge(x.label) + '<span class="bk-cat-name">' + esc(x.label.replace(/ \(essence, gasoil\)/, '')) + '</span>' +
-        '<i><b data-w="' + Math.max(3, x.value / max * 100) + '"></b></i><strong>' + money0(x.value) + delta(x.value, x.avg) + '</strong></div>';
+      var st = catStyle(x.label), lim = limits[x.label], over = lim && x.value > lim;
+      var scale = lim ? Math.max(max, lim) : max;
+      return '<div class="bk-cat' + (over ? ' over' : '') + '" style="--c:' + st.color + '">' + catBadge(x.label) + '<span class="bk-cat-name">' + esc(x.label.replace(/ \(essence, gasoil\)/, '')) + '</span>' +
+        '<i>' + (lim ? '<u style="left:' + Math.min(100, lim / scale * 100) + '%" title="Limite ' + money0(lim) + '"></u>' : '') + '<b data-w="' + Math.max(3, x.value / scale * 100) + '"></b></i><strong>' + money0(x.value) + (lim ? '<small> / ' + money0(lim) + '</small>' : '') + delta(x.value, x.avg) + '</strong></div>';
     };
+    /* Repères du bilan de fin d'année : budget du mois, limites par catégorie, épargne visée. */
+    var plan = C.planFor(state, monthKey.slice(0, 4)) || {}, limits = plan.catBudgets || {};
     var notes = [];
     if (cur.fromSavings) notes.push('dont ' + money0(cur.fromSavings) + ' pris sur l’épargne');
-    if (cur.toSavings) notes.push(money0(cur.toSavings) + ' mis de côté');
+    if (cur.toSavings && !plan.savings) notes.push(money0(cur.toSavings) + ' mis de côté');
+    var saved = cur.toSavings - cur.fromSavings;
 
     return '<section class="card bk-report">' +
       '<div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><div class="bk-head-actions">' + resume + '<button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div></div>' +
@@ -356,11 +365,13 @@
           (avgTotal !== null ? '<small class="bk-vs">Dépenses courantes ' + delta(cur.total, avgTotal) + ' vs ta moyenne</small>' : '') +
           '<div class="bk-split"><span class="cur" style="width:' + pct(cur.total, out || 1) + '%"></span><span class="fix" style="width:' + pct(cur.fixed, out || 1) + '%"></span></div>' +
           '<div class="bk-legend"><span><i class="cur"></i>Dépenses courantes <b>' + money0(cur.total) + '</b></span><span><i class="fix"></i>Charges fixes <b>' + money0(cur.fixed) + '</b></span></div>' +
+          (plan.budget ? '<div class="bk-budget' + (cur.total > plan.budget ? ' over' : '') + '"><span>Budget dépenses courantes</span><i><b style="width:' + pct(cur.total, plan.budget) + '%"></b></i><small>' + (cur.total > plan.budget ? money0(cur.total - plan.budget) + ' au-dessus de ' + money0(plan.budget) : 'reste ' + money0(plan.budget - cur.total) + ' sur ' + money0(plan.budget)) + '</small></div>' : '') +
         '</div>' +
         '<div class="bk-flow">' +
           '<div class="bk-flow-row in"><span>Entré</span><i><b style="width:' + pct(inn, flowMax) + '%"></b></i><strong>' + money0(inn) + '</strong></div>' +
           '<div class="bk-flow-row out"><span>Sorti</span><i><b style="width:' + pct(out, flowMax) + '%"></b></i><strong>' + money0(out) + '</strong></div>' +
           '<div class="bk-rest ' + (rest >= 0 ? 'pos' : 'neg') + '"><span>Solde du mois</span><b>' + (rest >= 0 ? '+ ' : '− ') + money0(Math.abs(rest)) + '</b></div>' +
+          (plan.savings ? '<div class="bk-save' + (saved >= plan.savings ? ' ok' : '') + '"><span>Épargne du mois</span><b>' + (saved < 0 ? '− ' : '') + money0(Math.abs(saved)) + ' <small>/ ' + money0(plan.savings) + '</small></b></div>' : '') +
           '<small>' + [cur.indy ? 'Indy ' + money0(cur.indy) : '', cur.incomeTotal ? 'autres rentrées ' + money0(cur.incomeTotal) : ''].filter(Boolean).join(' + ') + (notes.length ? ' · ' + notes.join(' · ') : '') + '</small>' +
         '</div>' +
       '</div>' +

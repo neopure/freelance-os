@@ -16,8 +16,8 @@
 <script>/* Le nouveau design s'applique après le chargement des scripts : on cache la page d'ici là pour ne pas voir l'ancienne. */
 if (!/[?&]classique\b/.test(location.search)) { document.documentElement.classList.add('fos-booting'); setTimeout(function () { document.documentElement.classList.remove('fos-booting'); }, 4000); }</script>
 <style>html.fos-booting .shell,html.fos-booting .tabbar{visibility:hidden}</style>
-<link rel="stylesheet" href="app.css?v=79b37092">
-<script src="account.js?v=6e429c6d"></script>
+<link rel="stylesheet" href="app.css?v=832b2240">
+<script src="account.js?v=7b7eb251"></script>
 </head>
 <body>
 <div class="shell">
@@ -42,13 +42,14 @@ if (!/[?&]classique\b/.test(location.search)) { document.documentElement.classLi
   </main>
 </div>
 <nav class="tabbar" id="tabbar"></nav>
-<script src="core.js?v=b0ad591d"></script>
+<script src="core.js?v=d8713d27"></script>
 <script src="ui.js?v=cf0e5b57"></script>
 <script src="agenda.js?v=63e7e1bb"></script>
-<script src="app.js?v=b6b70e5f"></script>
-<script src="bank.js?v=0e4e53d9"></script>
-<script src="onboarding.js?v=73f437a6"></script>
-<script src="preview.js?v=8971c841"></script>
+<script src="app.js?v=be43d0a6"></script>
+<script src="bank.js?v=3c72eabd"></script>
+<script src="year.js?v=2720d517"></script>
+<script src="onboarding.js?v=e715ed82"></script>
+<script src="preview.js?v=bf9afaaa"></script>
 <script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});</script>
 </body>
 </html>

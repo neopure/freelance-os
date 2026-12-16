@@ -104,7 +104,10 @@ function greeting() {
   return 'Bonjour' + (name ? ' ' + name : '') + ' !';
 }
 
+/* Objectif de l'année affichée : chaque année a le sien (state.goals). */
+function syncGoal() { state.goal = C.goalFor(state, currentYear()); state.monthlyGoal = state.goal / 12; }
 function render() {
+  syncGoal();
   qa('[data-view]').forEach(function (b) { b.classList.toggle('on', b.dataset.view === ui.view); });
   var more = q('#tabbar [data-action=more]');
   if (more) more.classList.toggle('on', ['fixed', 'fiscal', 'forecast', 'bricks'].indexOf(ui.view) !== -1);
@@ -176,7 +179,7 @@ function renderWatch() {
   var due = C.urssafUpcoming(state);
   var html = '';
   if (latest) {
-    var t = C.calc(state, latest), goal = state.monthlyGoal;
+    var t = C.calc(state, latest), goal = C.monthGoal(state, latest.month);
     var p = goal ? Math.min(100, t.revenue / goal * 100) : 0;
     html += '<div class="watch' + (goal ? ' goal' : '') + '"><small>' + (goal ? '◎ Moyenne visée · ' : 'CA · ') + esc(monthName(latest.month)) + '</small><b>' + money(t.revenue) + (goal ? ' <span style="color:#a9a4b8;font-weight:600;font-size:12px">/ ' + money0(goal) + '</span>' : '') + '</b>' +
       (goal ? '<div class="bar"><i style="width:' + p + '%"></i></div><em>' + (t.revenue >= goal ? 'Moyenne visée atteinte' : money(goal - t.revenue) + ' sous la moyenne visée') + '</em>' : '') + '</div>';
@@ -245,7 +248,7 @@ function viewDashboard() {
   var m = currentMonth();
   if (!m) return emptyState('Aucun mois saisi pour l’instant', '<button class="btn" data-action="new-month" data-demo-lock>' + icon('plus') + 'Saisir mon premier mois</button>');
   var t = C.calc(state, m), year = m.month.slice(0, 4), y = C.yearSummary(state, year), due = C.urssafUpcoming(state);
-  var goal = state.monthlyGoal, share = t.revenue ? t.pocket / t.revenue * 100 : 0;
+  var goal = C.monthGoal(state, m.month), share = t.revenue ? t.pocket / t.revenue * 100 : 0;
   var ly = C.lastYearRevenue(state, m), n1 = ly > 0 ? (t.revenue / ly - 1) * 100 : null;
   var chips = [['Micro', y.micro], ['CDD / CDI', y.cdd], ['SACEM', y.sacem], ['Autres', y.other]].filter(function (c, i) { return i === 0 || c[1] > 0; });
   var urgent = due.total > 0 && due.days <= 7;
@@ -287,6 +290,7 @@ function viewMonths() {
     var parts = [['poche', Math.max(0, t.pocket), 'Dans ta poche'], ['urssaf', t.urssaf, 'URSSAF'], ['pro', t.proCost, 'Charges pro'], ['perso', t.personal, 'Charges perso']];
     var total = Math.max(t.revenue, parts.reduce(function (s, p) { return s + p[1]; }, 0), 1);
     var bar = parts.map(function (p) { return p[1] > 0 ? '<i class="seg-' + p[0] + '" data-w="' + (p[1] / total * 100) + '" title="' + p[2] + ' · ' + money(p[1]) + '"></i>' : ''; }).join('');
+    var goal = C.monthGoal(state, m.month);
     var status = goal ? (t.revenue >= goal ? '<span class="pill goal-ok">◎ Moyenne visée</span>' : '<span class="pill goal-low">◎ −' + money0(goal - t.revenue) + '</span>') : '';
     return '<button type="button" class="mrow" data-action="edit-month" data-id="' + m.id + '" data-demo-lock>' +
       '<span class="mrow-name"><b>' + esc(monthOnly(m.month)) + '</b>' + status + '</span>' +
@@ -759,7 +763,8 @@ function openFixed(id) {
 
 function openObjectives() {
   var n1Year = String(Number(currentYear()) - 1);
-  var body = '<div class="fields">' + field('goal', 'Objectif annuel de CA', state.goal, { full: true }) + field('n1', 'CA réel ' + n1Year, state.n1AnnualRevenue, { full: true }) + '</div>' +
+  var year = currentYear();
+  var body = '<div class="fields">' + field('goal', 'Objectif annuel de CA ' + year, C.goalFor(state, year), { full: true }) + field('n1', 'CA réel ' + n1Year, state.n1AnnualRevenue, { full: true }) + '</div>' +
     '<p class="note" data-goal-hint style="margin-top:12px"></p>';
   openSheet('Objectif ' + currentYear(), body, '<span class="preview"></span><button class="btn" type="submit">Enregistrer</button>', function (form) {
     var hint = function () {
@@ -769,7 +774,7 @@ function openObjectives() {
     form.addEventListener('input', hint); hint();
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      state.goal = val(form, 'goal'); state.monthlyGoal = state.goal / 12;
+      state.goals[year] = val(form, 'goal'); if (!state.goals[year]) delete state.goals[year];
       state.n1AnnualRevenue = val(form, 'n1'); state.n1AnnualRevenueYear = n1Year; state.annualHistory[n1Year] = state.n1AnnualRevenue;
       save(); closeSheet(); render(); toast('Objectifs enregistrés');
     });

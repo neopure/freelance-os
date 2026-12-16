@@ -32,6 +32,9 @@
     s.monthlyGoal = finite(s.monthlyGoal, 0);
     if (s.goal <= 0 && s.monthlyGoal > 0) s.goal = s.monthlyGoal * 12;
     s.monthlyGoal = s.goal > 0 ? s.goal / 12 : 0;
+    /* Objectifs par année (« 2026 » → 42 500) et plan de l'année tiré du bilan de fin d'année. */
+    s.goals = s.goals && typeof s.goals === 'object' ? s.goals : null;
+    s.yearPlans = s.yearPlans && typeof s.yearPlans === 'object' ? s.yearPlans : {};
     s.n1AnnualRevenue = finite(s.n1AnnualRevenue, 0);
     s.annualHistory = s.annualHistory && typeof s.annualHistory === 'object' ? s.annualHistory : {};
     s.vatThreshold = finite(s.vatThreshold, 37500);
@@ -76,6 +79,15 @@
       if (m.kinds && typeof m.kinds === 'object') Object.keys(m.kinds).forEach(function (k) { if (KINDS[m.kinds[k]]) out.kinds[k] = m.kinds[k]; });
       return out;
     });
+    /* Ancien objectif unique : il devient celui de l'année du dernier mois saisi. */
+    if (!s.goals) {
+      s.goals = {};
+      if (s.goal > 0) {
+        var lastMonth = s.months.map(function (m) { return m.month; }).sort().pop();
+        s.goals[lastMonth ? lastMonth.slice(0, 4) : String(new Date().getFullYear())] = s.goal;
+      }
+    }
+    Object.keys(s.goals).forEach(function (y) { s.goals[y] = finite(s.goals[y], 0); if (!/^\d{4}$/.test(y) || s.goals[y] <= 0) delete s.goals[y]; });
     /* Ancienne saisie : « autres recettes » a été fusionné dans le CDD. */
     if (!s.cddRevenueMigrated) {
       s.months.forEach(function (m) { m.cdd += m.other; m.other = 0; });
@@ -446,8 +458,69 @@
     return { regime: state.vatRegime, next: next, yearVat: vatOf(now.getFullYear()) };
   }
 
+  /* Objectif d'une année : le sien, sinon celui de l'année précédente la plus proche (en attendant le bilan). */
+  function goalFor(state, year) {
+    year = String(year);
+    var goals = state.goals || {};
+    if (goals[year] > 0) return goals[year];
+    var before = Object.keys(goals).filter(function (y) { return y < year; }).sort().pop();
+    return before ? goals[before] : 0;
+  }
+  function planFor(state, year) { return (state.yearPlans || {})[String(year)] || null; }
+  /* Part de l'objectif annuel pour chaque mois (12 poids qui font 1). */
+  function monthWeights(state, year) {
+    var plan = planFor(state, year);
+    if (plan && Array.isArray(plan.weights) && plan.weights.length === 12) {
+      var t = plan.weights.reduce(function (s, w) { return s + num(w); }, 0);
+      if (t > 0) return plan.weights.map(function (w) { return num(w) / t; });
+    }
+    return Array(12).fill(1 / 12);
+  }
+  function monthGoal(state, key) {
+    var g = goalFor(state, key.slice(0, 4));
+    return g ? g * monthWeights(state, key.slice(0, 4))[Number(key.slice(5, 7)) - 1] : 0;
+  }
+  /* Répartition selon le rythme d'une année de référence, adoucie (moitié rythme, moitié égal) ;
+     les mois « off » (vacances, pause) ne portent rien. */
+  function seasonWeights(state, baseYear, offMonths, follow) {
+    var off = (offMonths || []).map(Number);
+    var rev = Array(12).fill(null), known = monthsOfYear(state, baseYear);
+    known.forEach(function (m) { rev[Number(m.month.slice(5, 7)) - 1] = calc(state, m).revenue; });
+    /* Mois non saisi (décembre pas encore fini…) : la moyenne des autres, pour ne pas le pénaliser. */
+    var mean = known.length ? sum(known, function (m) { return calc(state, m).revenue; }) / known.length : 0;
+    rev = rev.map(function (v) { return v === null ? mean : v; });
+    var total = rev.reduce(function (s, v) { return s + v; }, 0);
+    var w = rev.map(function (v, i) {
+      if (off.indexOf(i + 1) !== -1) return 0;
+      return follow && total > 0 ? (v / total) * 0.5 + (1 / 12) * 0.5 : 1;
+    });
+    var t = w.reduce(function (s, v) { return s + v; }, 0) || 1;
+    return w.map(function (v) { return Math.round(v / t * 10000) / 10000; });
+  }
+  /* CA mensuel à faire pour te verser « pay » chaque mois : URSSAF et charges pro (fixes + moyenne des variables) comprises. */
+  function revenueForPay(state, pay, key) {
+    key = key || monthKey();
+    var rate = (state.bncTaxRate + state.cfpRate + state.cciRate + (state.vlEnabled ? state.vlBncRate : 0)) / 100;
+    var recent = state.months.slice(0, 6);
+    var proVar = recent.length ? sum(recent, function (m) { return m.variable + m.invest; }) / recent.length : 0;
+    var need = num(pay) + fixedTotal(state, 'pro', key) + proVar;
+    return rate < 1 ? need / (1 - rate) : need;
+  }
+  /* Bilan d'une année terminée (ou presque), pour le questionnaire de fin d'année. */
+  function yearReview(state, year) {
+    var y = yearSummary(state, String(year)), g = goalFor(state, year);
+    var rows = y.months.map(function (m) { var t = calc(state, m); return { month: m.month, revenue: t.revenue, pocket: t.pocket }; });
+    var sorted = rows.slice().sort(function (a, b) { return b.revenue - a.revenue; });
+    return {
+      year: String(year), count: y.count, revenue: y.revenue, micro: y.micro, urssaf: y.urssaf, pocket: sum(rows, function (r) { return r.pocket; }),
+      goal: g, goalPercent: g ? y.revenue / g * 100 : 0, best: sorted[0] || null, worst: sorted.length > 1 ? sorted[sorted.length - 1] : null,
+      average: y.count ? y.revenue / y.count : 0
+    };
+  }
+
   function forecast(state, year) {
     var y = yearSummary(state, year);
+    var goal = goalFor(state, year);
     var remainingMonths = Math.max(0, 12 - y.count);
     var projection = y.revenue + y.average * remainingMonths;
     var avg = function (v) { return y.count ? v / y.count : 0; };
@@ -457,18 +530,21 @@
     var projectedVat = y.vat + (vatMonths ? y.vat / vatMonths : 0) * remainingMonths;
     var deduct = sum(y.months, function (m) { return m.vatDeduct; });
     var projectedUrssaf = avg(y.urssaf) * 12;
-    var growthBase = state.n1AnnualRevenue || 0;
+    /* Base N-1 : CA saisi pour cette année-là, sinon l'année complète dans l'app, sinon l'ancien champ unique. */
+    var prevYear = String(Number(year) - 1), prev = yearSummary(state, prevYear);
+    var growthBase = num((state.annualHistory || {})[prevYear]) || (prev.count >= 12 ? prev.revenue : 0) || (state.n1AnnualRevenueYear === prevYear || !state.n1AnnualRevenueYear ? state.n1AnnualRevenue || 0 : 0);
     return {
       summary: y, remainingMonths: remainingMonths, projection: projection,
-      goalPercent: state.goal ? projection / state.goal * 100 : 0,
-      goalProgress: state.goal ? y.revenue / state.goal * 100 : 0,
+      goal: goal,
+      goalPercent: goal ? projection / goal * 100 : 0,
+      goalProgress: goal ? y.revenue / goal * 100 : 0,
       projectedExpenses: projectedExpenses, projectedVat: projectedVat, projectedUrssaf: projectedUrssaf,
       projectedNet: projection - projectedExpenses + avg(deduct) * 12 - projectedUrssaf,
       growthBase: growthBase,
       /* Croissance que représente l'objectif annuel par rapport à l'année précédente. */
-      goalGrowth: growthBase && state.goal ? (state.goal / growthBase - 1) * 100 : null,
+      goalGrowth: growthBase && goal ? (goal / growthBase - 1) * 100 : null,
       projectedGrowth: growthBase ? (projection / growthBase - 1) * 100 : null,
-      goalRequired: remainingMonths && state.goal ? Math.max(0, state.goal - y.revenue) / remainingMonths : 0
+      goalRequired: remainingMonths && goal ? Math.max(0, goal - y.revenue) / remainingMonths : 0
     };
   }
 
@@ -556,6 +632,7 @@
   }
 
   var api = {
+    goalFor: goalFor, planFor: planFor, monthWeights: monthWeights, monthGoal: monthGoal, seasonWeights: seasonWeights, revenueForPay: revenueForPay, yearReview: yearReview,
     KEY: KEY, MONTH_FIELDS: MONTH_FIELDS, num: num, uid: uid, monthKey: monthKey, emptyMonth: emptyMonth,
     KINDS: KINDS, splitTotals: splitTotals, activityTotals: activityTotals,
     normalize: normalize, sortMonths: sortMonths, load: load, persist: persist,

@@ -79,11 +79,13 @@
       '<span class="module-line">' + money0(vat.micro) + ' encaissés sur ' + money0(vat.limit) + '</span>' +
       '<span class="module-foot">' + (vat.crossed ? 'Seuil dépassé : la TVA s’applique' : vat.crossingThisYear ? 'Au-delà, tu factures la TVA · passage estimé en ' + esc(monthOnly(vat.crossing)) : 'Au-delà, tu factures la TVA') + '</span></button>';
 
+    var goalPlan = C.planFor(state, year) || {};
     var goalMod = '<button type="button" class="module goal" data-view="forecast">' +
       '<span class="module-kicker">' + icon('target') + 'Objectif annuel ' + year + '</span>' +
       (state.goal
         ? '<b class="module-big">' + n(f.goalProgress, 'pct') + '</b><span class="track goal" style="margin:8px 0"><i data-w="' + Math.min(100, f.goalProgress) + '"></i></span>' +
-          '<span class="module-line">' + money0(y.revenue) + ' sur ' + money0(state.goal) + '</span><span class="module-foot">' + (f.goalRequired ? 'Reste ' + money0(f.goalRequired) + ' par mois' : 'Objectif atteint') + '</span>'
+          '<span class="module-line">' + money0(y.revenue) + ' sur ' + money0(state.goal) + '</span><span class="module-foot">' + (f.goalRequired ? 'Reste ' + money0(f.goalRequired) + ' par mois' : 'Objectif atteint') + '</span>' +
+          (goalPlan.pay ? '<span class="module-foot">Pour te verser <strong>' + money0(goalPlan.pay) + '</strong> par mois</span>' : '')
         : '<b class="module-big">—</b><span class="module-line">Définis ton objectif annuel</span>') + '</button>';
 
     var agenda = '<section class="card upcoming"><div class="card-head"><h3>À venir</h3><button class="link" data-view="agenda">Agenda →</button></div>' +
@@ -104,8 +106,11 @@
         '<p class="m-soft">dans ta poche, sur ' + money(t.revenue) + ' encaissés' + (t.extra ? ' + ' + money(t.extra) + ' d’autres rentrées' : '') + '.</p>' +
         '<div class="m-stats"><span><i>Charges</i><b>' + money0(t.proCost + t.personal) + '</b></span><span><i>URSSAF</i><b>' + money0(t.urssaf) + '</b></span><span><i>Total dépensé</i><b>' + money0(t.revenue + t.extra - t.pocket) + '</b></span></div>' +
       '</section>' +
-      '<div class="modules stagger">' + urssaf + tva + goalMod + '</div>' +
-      (window.FOSBank ? window.FOSBank.reportCard(m.month) : '') +
+      (window.FOSYear ? window.FOSYear.banners() : '') +
+      /* Ordre choisi dans le bilan de fin d'année : objectif en tête, ou dépenses juste sous le chiffre du mois. */
+      (goalPlan.priority === 'spend' && window.FOSBank ? window.FOSBank.reportCard(m.month) : '') +
+      '<div class="modules stagger">' + (goalPlan.priority === 'goal' ? goalMod + urssaf + tva : urssaf + tva + goalMod) + '</div>' +
+      (goalPlan.priority !== 'spend' && window.FOSBank ? window.FOSBank.reportCard(m.month) : '') +
       '<div class="home-grid stagger">' + agenda + yearMod + '</div>' +
       activityCard(year) +
     '</div>';
