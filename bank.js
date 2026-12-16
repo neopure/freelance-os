@@ -7,8 +7,8 @@
 
   /* Catégories perso (ta consommation) et pro (dépenses de l'activité) : chaque classement propose la bonne liste. */
   var CATEGORIES = ['Courses', 'Restaurants & sorties', 'Shopping & vêtements', 'Beauté & soins', 'Cadeaux', 'Loisirs & voyages',
-    'Transport', 'Santé', 'Abonnements & téléphone', 'Maison', 'Banque & frais', 'Impôts & taxes', 'Autre'];
-  var PRO_CATEGORIES = ['Pro · Logiciels & abonnements', 'Pro · Matériel & équipement', 'Pro · Déplacements', 'Pro · Repas & réception',
+    'Carburant (essence, gasoil)', 'Transport', 'Santé', 'Abonnements & téléphone', 'Maison', 'Banque & frais', 'Impôts & taxes', 'Autre'];
+  var PRO_CATEGORIES = ['Pro · Logiciels & abonnements', 'Pro · Matériel & équipement', 'Pro · Carburant (essence, gasoil)', 'Pro · Déplacements', 'Pro · Repas & réception',
     'Pro · Communication & publicité', 'Pro · Formation', 'Pro · Sous-traitance', 'Pro · Banque & assurance pro', 'Pro · Téléphone & internet', 'Pro · Autre'];
   function isPro(action) { return /pro$/.test(action || ''); }
   function categoriesFor(action) { return isPro(action) ? PRO_CATEGORIES : CATEGORIES; }
@@ -18,7 +18,8 @@
     [/TACOS|MCDO|MC DONALD|BURGER|KFC|SUSHI|PIZZA|RESTAU|BRASSERIE|CAFE|BAR |UBER ?EATS|DELIVEROO/, 'Restaurants & sorties'],
     [/AMAZON|VINTED|UNIQLO|ZARA|H&M|PRIMARK|DECATHLON|FNAC|IKEA|LEBONCOIN/, 'Shopping & vêtements'],
     [/RITUALS|SEPHORA|NOCIBE|BARBE|COIFF/, 'Beauté & soins'],
-    [/TAM |SNCF|RATP|AUTOROUTE|PARK|TOTAL|ESSO|SHELL|UBER(?! ?EATS)|BLABLA|PEAGE/, 'Transport'],
+    [/TOTAL|ESSO|SHELL|\bBP\b|AVIA|AGIP|CARBU|STATION|DYNEFF|RELAIS/, 'Carburant (essence, gasoil)'],
+    [/TAM |SNCF|RATP|AUTOROUTE|PARK|UBER(?! ?EATS)|BLABLA|PEAGE/, 'Transport'],
     [/PHARMA|MUTUELLE|SANTE|MEDECIN|DOCTOLIB/, 'Santé'],
     [/BOUYGUES|ORANGE|SFR|FREE MOBILE|NETFLIX|SPOTIFY|DEEZER|APPLE\.COM|GOOGLE|ANTHROPIC|OPENAI|ADOBE|CANAL/, 'Abonnements & téléphone'],
     [/DIRECTION GENERALE|DGFIP|IMPOT|TRESOR PUBLIC/, 'Impôts & taxes'],
@@ -27,7 +28,8 @@
   ];
   var GUESS_PRO = [
     [/ANTHROPIC|OPENAI|ADOBE|CANVA|NOTION|GOOGLE|APPLE\.COM|MICROSOFT|DROPBOX|FIGMA|SPOTIFY/, 'Pro · Logiciels & abonnements'],
-    [/AUTOROUTE|PEAGE|SNCF|TOTAL|ESSO|SHELL|PARK|UBER(?! ?EATS)|TAM /, 'Pro · Déplacements'],
+    [/TOTAL|ESSO|SHELL|\bBP\b|AVIA|AGIP|CARBU|STATION|DYNEFF|RELAIS/, 'Pro · Carburant (essence, gasoil)'],
+    [/AUTOROUTE|PEAGE|SNCF|PARK|UBER(?! ?EATS)|TAM /, 'Pro · Déplacements'],
     [/BOUYGUES|ORANGE|SFR|FREE/, 'Pro · Téléphone & internet'],
     [/THOMANN|BOULANGER|DARTY|LDLC|FNAC/, 'Pro · Matériel & équipement']
   ];
