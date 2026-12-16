@@ -108,3 +108,12 @@ test('Période invalide ignorée', () => {
   assert.equal(s.fixed[0].from, '');
   assert.equal(C.fixedTotal(s, null, '2020-01'), 10);
 });
+
+test('Total à étaler : 1 680 € de septembre à décembre = 420 € par mois', () => {
+  const s = state({ fixed: [{ label: 'Impôt', amount: 1680, frequency: 'total', scope: 'perso', from: '2026-09', to: '2026-12' }] });
+  assert.equal(C.periodMonths(s.fixed[0]), 4);
+  assert.equal(C.fixedTotal(s, 'perso', '2026-08'), 0);
+  assert.equal(C.fixedTotal(s, 'perso', '2026-10'), 420);
+  assert.equal(C.fixedTotal(s, 'perso', '2027-01'), 0);
+  assert.equal(C.fixedYear(s, 2026, 'perso'), 1680);
+});

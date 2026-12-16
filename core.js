@@ -101,7 +101,22 @@
   }
 
   /* ---------- Calculs ---------- */
-  function monthlyAmount(item) { return item.frequency === 'annual' ? num(item.amount) / 12 : num(item.amount); }
+  /* Nombre de mois d'une période, bornes comprises (1 si elle est incomplète). */
+  function periodMonths(f) { return f.from && f.to && f.to >= f.from ? monthIndex(f.to) - monthIndex(f.from) + 1 : 1; }
+  /* Montant compté chaque mois :
+     mensuelle = le montant ; annuelle = un douzième ;
+     « total » = une somme à régler en plusieurs fois (avis d'impôt, échéancier…), répartie sur les mois de sa période. */
+  function monthlyAmount(item) {
+    if (item.frequency === 'annual') return num(item.amount) / 12;
+    if (item.frequency === 'total') return num(item.amount) / periodMonths(item);
+    return num(item.amount);
+  }
+  /* Charges réellement comptées sur une année civile, mois par mois. */
+  function fixedYear(state, year, scope) {
+    var total = 0;
+    for (var i = 1; i <= 12; i++) total += fixedTotal(state, scope, year + '-' + String(i).padStart(2, '0'));
+    return total;
+  }
   /* Une charge compte pour un mois donné seulement si ce mois est dans sa période. */
   function fixedActive(f, key) { key = key || monthKey(); return (!f.from || key >= f.from) && (!f.to || key <= f.to); }
   /* Charges du mois « key » (par défaut le mois en cours). */
@@ -356,7 +371,7 @@
     KEY: KEY, MONTH_FIELDS: MONTH_FIELDS, num: num, uid: uid, monthKey: monthKey, emptyMonth: emptyMonth,
     KINDS: KINDS, splitTotals: splitTotals, activityTotals: activityTotals,
     normalize: normalize, sortMonths: sortMonths, load: load, persist: persist,
-    monthlyAmount: monthlyAmount, fixedActive: fixedActive, fixedTotal: fixedTotal, calc: calc, monthsOfYear: monthsOfYear, years: years,
+    monthlyAmount: monthlyAmount, periodMonths: periodMonths, fixedActive: fixedActive, fixedTotal: fixedTotal, fixedYear: fixedYear, calc: calc, monthsOfYear: monthsOfYear, years: years,
     yearSummary: yearSummary, threshold: threshold, urssafUpcoming: urssafUpcoming, vatSchedule: vatSchedule, forecast: forecast,
     bricksMetrics: bricksMetrics, bricksProjection: bricksProjection, parseBricksRows: parseBricksRows
   };

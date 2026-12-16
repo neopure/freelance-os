@@ -336,7 +336,7 @@ function viewFixed() {
     '<div class="table"><div class="tr head" style="grid-template-columns:' + cols + '"><span>Charge</span><span>Catégorie</span><span>Type</span><span class="r">Par mois</span></div>' +
     list.map(function (f) {
       var period = fixedPeriod(f), off = !C.fixedActive(f);
-      return '<div class="tr click m-card' + (off ? ' fixed-off' : '') + '" style="grid-template-columns:' + cols + '" data-action="edit-fixed" data-id="' + esc(f.id) + '" data-demo-lock><span class="strong">' + esc(f.label) + (f.frequency === 'annual' ? '<span class="tag">' + money0(f.amount) + ' / an</span>' : '') + (period ? '<span class="tag tag-period">' + esc(period) + '</span>' : '') + '</span>' +
+      return '<div class="tr click m-card' + (off ? ' fixed-off' : '') + '" style="grid-template-columns:' + cols + '" data-action="edit-fixed" data-id="' + esc(f.id) + '" data-demo-lock><span class="strong">' + esc(f.label) + (f.frequency === 'annual' ? '<span class="tag">' + money0(f.amount) + ' / an</span>' : f.frequency === 'total' ? '<span class="tag">' + money0(f.amount) + ' en ' + C.periodMonths(f) + ' fois</span>' : '') + (period ? '<span class="tag tag-period">' + esc(period) + '</span>' : '') + '</span>' +
         '<span class="m-hide" style="color:var(--muted)">' + esc(f.category) + '</span><span class="m-hide" style="color:var(--muted)">' + (f.scope === 'pro' ? 'Pro' : 'Perso') + '</span><span class="r strong neg">' + money(C.monthlyAmount(f)) + '</span></div>';
     }).join('') + '</div></div>';
 }
@@ -656,19 +656,22 @@ function openFixed(id) {
   var cats = CATEGORIES.indexOf(f.category) === -1 ? CATEGORIES.concat([f.category]) : CATEGORIES;
   var body = '<div class="fields">' + field('label', 'Nom', f.label, { type: 'text', full: true, required: true, placeholder: 'Ex. Adobe' }) +
     field('amount', 'Montant', f.amount) +
-    FOSUI.segField('frequency', 'Fréquence', [['monthly', 'Mensuelle'], ['annual', 'Annuelle']], f.frequency) +
+    FOSUI.segField('frequency', 'Fréquence', [['monthly', 'Mensuelle'], ['annual', 'Annuelle'], ['total', 'Total à étaler']], f.frequency, true) +
+    '<p class="field-hint full" data-total-hint' + (f.frequency === 'total' ? '' : ' hidden') + '>Montant total à régler, réparti sur les mois choisis ci-dessous. Ex. 1 680 € de septembre à décembre = 420 € par mois.</p>' +
     FOSUI.segField('scope', 'Type', [['pro', 'Pro'], ['perso', 'Perso']], f.scope) +
     FOSUI.monthField('from', 'À partir de', f.from || '', false, 'Toujours') +
     FOSUI.monthField('to', 'Jusqu’à', f.to || '', false, 'Sans fin') +
     '<div class="field full"><label>Catégorie</label><input type="hidden" name="category" value="' + esc(f.category) + '"><div class="segmented wrap" data-seg="category">' + cats.map(function (c) { return '<button type="button" data-v="' + esc(c) + '" class="' + (c === f.category ? 'on' : '') + '">' + esc(c) + '</button>'; }).join('') + '</div></div></div>';
   var foot = '<span class="preview"></span>' + (existing ? '<button type="button" class="btn danger" data-delete>Supprimer</button>' : '') + '<button class="btn" type="submit">Enregistrer</button>';
   openSheet(existing ? 'Modifier la charge' : 'Nouvelle charge', body, foot, function (form) {
+    form.elements.frequency.addEventListener('change', function () { q('[data-total-hint]', form).hidden = form.elements.frequency.value !== 'total'; });
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var label = form.elements.label.value.trim();
       if (!label) { form.elements.label.focus(); return; }
       var from = form.elements.from.value, to = form.elements.to.value;
       if (from && to && to < from) { toast('La fin doit venir après le début'); return; }
+      if (form.elements.frequency.value === 'total' && !(from && to)) { toast('Choisis le premier et le dernier mois de paiement'); return; }
       var data = Object.assign({}, existing || {}, { id: existing ? existing.id : C.uid(), label: label, amount: val(form, 'amount'), category: form.elements.category.value, scope: form.elements.scope.value, frequency: form.elements.frequency.value, from: from, to: to });
       if (existing) state.fixed = state.fixed.map(function (x) { return x === existing ? data : x; }); else state.fixed.push(data);
       save(); closeSheet(); render(); toast('Charge enregistrée');

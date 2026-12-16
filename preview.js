@@ -144,7 +144,7 @@
     var total = C.fixedTotal(state);
     var count = state.fixed.filter(function (f) { return C.fixedActive(f); }).length;
     return stage({ kicker: 'Charges fixes', big: n(total), soft: 'chaque mois · ' + count + ' charge' + (count > 1 ? 's' : ''),
-      stats: [['Pro', money0(C.fixedTotal(state, 'pro'))], ['Perso', money0(C.fixedTotal(state, 'perso'))], ['Sur un an', money0(total * 12)]] }) +
+      stats: [['Pro', money0(C.fixedTotal(state, 'pro'))], ['Perso', money0(C.fixedTotal(state, 'perso'))], ['Sur ' + new Date().getFullYear(), money0(C.fixedYear(state, new Date().getFullYear()))]] }) +
       strip(RENDERERS_ORIGINAL.fixed(), ['.hero']);
   }
 

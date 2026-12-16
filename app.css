@@ -700,3 +700,5 @@ body.apercu .pop-months button.on,body.apercu .pop-days button.on{background:var
 /* Charges limitées à une période */
 .tag.tag-period{background:#e7f6fb;color:#11708a}
 .tr.fixed-off{opacity:.5}
+.field-hint{margin:-4px 0 2px;font-size:12.5px;color:var(--muted)}
+.field-hint[hidden]{display:none}
