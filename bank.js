@@ -363,26 +363,33 @@
     var payerNote = [['indy', 'sur Indy'], ['bank', 'sur ton compte'], ['other', 'ailleurs'], ['unknown', 'compte à préciser']].filter(function (p) { return by[p[0]] > 0.005; }).map(function (p) { return money0(by[p[0]]) + ' ' + p[1]; }).join(' · ');
     /* Charges payées par le compte courant mais absentes du relevé de ce mois. */
     var missingFixed = by.list.filter(function (x) { return x.payer === 'bank' && x.fixed.frequency === 'monthly' && !(m.bankLines || []).some(function (l) { return l.action === 'fixed' && l.fixedId === x.fixed.id; }); });
-    var addRow = function (sign, label, value, note, cls) {
-      if (!value && cls !== 'total') return '';
-      return '<div class="bk-add-row ' + (cls || '') + '"><span class="bk-add-sign">' + sign + '</span><span class="bk-add-label">' + label + (note ? '<small>' + note + '</small>' : '') + '</span><b>' + money0(Math.abs(value)) + '</b></div>';
-    };
-    var addition = '<div class="bk-add">' +
-      addRow('', 'Encaissé en ' + esc(monthOnly(monthKey)), t.revenue, 'ce que tu as saisi pour le mois') +
-      addRow('+', 'Autres rentrées', t.extra) +
-      addRow('+', 'TVA récupérée', t.vatDeduct) +
-      addRow('−', 'URSSAF', t.urssaf) +
-      addRow('−', 'Charges fixes', t.fixed, payerNote + (missingFixed.length ? ' · <em class="up">' + missingFixed.length + ' pas vue' + (missingFixed.length > 1 ? 's' : '') + ' sur le relevé</em>' : '')) +
-      addRow('−', 'Dépenses courantes', t.spent, 'relevé et saisies du mois') +
-      addRow('−', 'Débits du mois', t.debits) +
-      '<div class="bk-add-row total ' + (t.pocket >= 0 ? 'pos' : 'neg') + '"><span class="bk-add-sign">=</span><span class="bk-add-label">Dans ta poche</span><b>' + (t.pocket < 0 ? '− ' : '') + money(Math.abs(t.pocket)) + '</b></div>' +
-      (missingFixed.length ? '<p class="bk-add-miss">Pas vues sur le relevé : ' + missingFixed.map(function (x) { return esc(x.fixed.label); }).join(', ') + '. Si elles sont payées ailleurs, indique-le dans leur fiche (Charges → « Prélevée sur »).</p>' : '') +
-    '</div>';
+    /* L'addition en image : ce qui est entré d'un côté, ce qui est parti de l'autre, le reste (ou le manque) au bout. */
+    var inTotal = t.revenue + t.extra + t.vatDeduct;
+    var parts = [
+      { k: 'urssaf', label: 'URSSAF', value: t.urssaf, color: '#f59e0b', note: '' },
+      { k: 'fixed', label: 'Charges fixes', value: t.fixed, color: '#139c93', note: payerNote },
+      { k: 'spent', label: 'Dépenses courantes', value: t.spent, color: '#9b45e0', note: 'relevé et saisies' },
+      { k: 'debits', label: 'Débits du mois', value: t.debits, color: '#e0457b', note: '' }
+    ].filter(function (x) { return x.value > 0.005; });
+    var outTotal = parts.reduce(function (s, x) { return s + x.value; }, 0);
+    var scale = Math.max(inTotal, outTotal, 1);
+    var bar = '<div class="bk-wf">' +
+      '<div class="bk-wf-in" style="width:' + (inTotal / scale * 100) + '%"><span>Entré · ' + money0(inTotal) + '</span></div>' +
+      '<div class="bk-wf-out">' + parts.map(function (x) { return '<i style="width:' + (x.value / scale * 100) + '%;background:' + x.color + '" title="' + esc(x.label) + ' · ' + money0(x.value) + '"></i>'; }).join('') +
+        (t.pocket > 0 ? '<i class="rest" style="width:' + (t.pocket / scale * 100) + '%" title="Dans ta poche · ' + money0(t.pocket) + '"></i>' : '') + '</div>' +
+      (t.pocket < 0 ? '<div class="bk-wf-mark" style="left:' + (inTotal / scale * 100) + '%"><span>manque ' + money0(-t.pocket) + '</span></div>' : '') +
+      '</div>';
+    var tiles = '<div class="bk-wf-tiles">' + parts.map(function (x) {
+      var extra = x.k === 'fixed' && missingFixed.length ? '<em class="up" title="' + esc(missingFixed.map(function (y) { return y.fixed.label; }).join(', ')) + '">' + missingFixed.length + ' pas vue' + (missingFixed.length > 1 ? 's' : '') + ' sur le relevé : ' + esc(missingFixed.map(function (y) { return y.fixed.label; }).join(', ')) + '</em>' : '';
+      return '<div class="bk-wf-tile" style="--c:' + x.color + '"><span><i></i>' + esc(x.label) + '</span><b>' + money0(x.value) + '</b>' + (x.note ? '<small>' + x.note + '</small>' : '') + extra + '</div>';
+    }).join('') + '</div>';
+    var addition = '<div class="bk-pocket ' + (t.pocket >= 0 ? 'pos' : 'neg') + '"><b class="bk-big">' + (t.pocket < 0 ? '−' : '') + money(Math.abs(t.pocket)) + '</b>' +
+      '<small>dans ta poche · ' + money0(inTotal) + ' entrés' + (t.extra ? ' (dont ' + money0(t.extra) + ' d’autres rentrées)' : '') + ' − ' + money0(outTotal) + ' partis</small></div>' + bar;
 
     return '<section class="card bk-report">' +
       '<div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><div class="bk-head-actions">' + resume + '<button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div></div>' +
       '<div class="bk-hero">' +
-        '<div class="bk-out"><span class="bk-kicker">Ton mois, de l’encaissé à ta poche</span>' + addition +
+        '<div class="bk-out"><span class="bk-kicker">Ton mois en ' + esc(monthOnly(monthKey)) + '</span>' + addition +
           (plan.budget ? '<div class="bk-budget' + (cur.total > plan.budget ? ' over' : '') + '"><span>Budget dépenses courantes</span><i><b style="width:' + pct(cur.total, plan.budget) + '%"></b></i><small>' + (cur.total > plan.budget ? money0(cur.total - plan.budget) + ' au-dessus de ' + money0(plan.budget) : 'reste ' + money0(plan.budget - cur.total) + ' sur ' + money0(plan.budget)) + '</small></div>' : '') +
         '</div>' +
         '<div class="bk-flow"><span class="bk-kicker">Sur ton compte courant</span>' +
@@ -393,6 +400,7 @@
           (plan.savings ? '<div class="bk-save' + (saved >= plan.savings ? ' ok' : '') + '"><span>Épargne du mois</span><b>' + (saved < 0 ? '− ' : '') + money0(Math.abs(saved)) + ' <small>/ ' + money0(plan.savings) + '</small></b></div>' : '') +
           '<small>' + [cur.indy ? 'Indy ' + money0(cur.indy) : '', cur.incomeTotal ? 'autres rentrées ' + money0(cur.incomeTotal) : ''].filter(Boolean).join(' + ') + (notes.length ? ' · ' + notes.join(' · ') : '') + '</small>' +
         '</div>' +
+        tiles +
       '</div>' +
       '<div class="bk-cols">' +
         '<div><h4>Par catégorie</h4><div class="bk-cats">' + list.slice(0, 5).map(catRow).join('') + '</div>' +
