@@ -272,19 +272,50 @@
     var p = (state.bankPending || []).find(function (x) { return !monthKey || (x.months || []).indexOf(monthKey) !== -1; });
     if (!p) return '';
     var n = Object.keys(p.draft || {}).length;
-    return '<div class="bk-resume"><span>Relevé en cours : <b>' + esc(p.fileName) + '</b>' + (p.left ? ' · ' + p.left + ' ligne' + (p.left > 1 ? 's' : '') + ' à classer' : '') + (n ? ' · ' + n + ' choix gardé' + (n > 1 ? 's' : '') : '') + '. Le bilan ci-dessous est incomplet.</span>' +
-      '<button type="button" class="btn" data-bank-resume="' + esc(p.id) + '" data-demo-lock>Reprendre</button></div>';
+    return '<button type="button" class="bk-pill" data-bank-resume="' + esc(p.id) + '" data-demo-lock title="' + esc(p.fileName) + (n ? ' · ' + n + ' choix gardé' + (n > 1 ? 's' : '') : '') + ' · bilan incomplet">' +
+      '<i></i>' + (p.left ? p.left + ' à classer' : 'Relevé en cours') + ' · <b>Reprendre</b></button>';
   }
+
+  /* Couleur et pictogramme de chaque catégorie (traits 24×24, même style que le reste de l'app). */
+  var CAT_STYLE = {
+    'Courses': ['#16a34a', '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.4a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 2-1.6L21 7H6"/>'],
+    'Restaurants & sorties': ['#f97316', '<path d="M4 3v8a3 3 0 0 0 6 0V3M7 3v18M17 3c-2 2-3 5-3 8h4v10"/>'],
+    'Shopping & vêtements': ['#db2777', '<path d="M6 7h12l1 14H5L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/>'],
+    'Beauté & soins': ['#c026d3', '<path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/>'],
+    'Cadeaux': ['#e11d48', '<rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8M12 8v13M12 8c-2-4-6-4-6-1.5S10 8 12 8zm0 0c2-4 6-4 6-1.5S14 8 12 8z"/>'],
+    'Loisirs & voyages': ['#0ea5e9', '<path d="M3 13l7-2 5-7 2 1-3 7 5 1 2-2 1 1-2 4-4 1-9 2z"/>'],
+    'Carburant (essence, gasoil)': ['#ea580c', '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M4 10h10M14 8l3 3v6a1.5 1.5 0 0 0 3 0V9l-3-3"/>'],
+    'Transport': ['#2563eb', '<rect x="4" y="4" width="16" height="13" rx="3"/><path d="M4 11h16M8 21l1-4M16 21l-1-4"/><circle cx="8" cy="14" r=".5"/><circle cx="16" cy="14" r=".5"/>'],
+    'Santé': ['#059669', '<path d="M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 6-8 11-8 11z"/>'],
+    'Abonnements & téléphone': ['#7c3aed', '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>'],
+    'Maison': ['#a16207', '<path d="M3 11l9-8 9 8M5 10v11h14V10"/>'],
+    'Banque & frais': ['#475569', '<path d="M3 10h18L12 4zM5 10v8M9 10v8M15 10v8M19 10v8M3 21h18"/>'],
+    'Impôts & taxes': ['#b91c1c', '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h6M9 17h6"/>'],
+    'Autre': ['#8b8598', '<circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/>']
+  };
+  function catStyle(c) {
+    var base = String(c || 'Autre').replace(/^Pro · /, ''), st = CAT_STYLE[base];
+    if (!st) st = /Carburant/.test(base) ? CAT_STYLE['Carburant (essence, gasoil)'] : /Déplacements/.test(base) ? CAT_STYLE['Transport'] : /Repas/.test(base) ? CAT_STYLE['Restaurants & sorties'] : /Téléphone|Logiciels/.test(base) ? CAT_STYLE['Abonnements & téléphone'] : /Banque/.test(base) ? CAT_STYLE['Banque & frais'] : ['#6d5bd0', '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'];
+    return { color: st[0], icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + st[1] + '</svg>' };
+  }
+  function catBadge(c) { var st = catStyle(c); return '<span class="bk-ico" style="--c:' + st.color + '">' + st.icon + '</span>'; }
+  /* « CB ONEBOOKING* ONEB 01/11/26 » → « Onebooking » */
+  function merchantName(label) {
+    var k = C.bankKey(label).replace(/^(CB|PRLV SEPA|PRLV|VIR INST|VIR SEPA|VIREMENT|VIR)\s+/, '').split('*')[0].replace(/\s+/g, ' ').trim();
+    k = k.toLowerCase().replace(/(^|[\s\-'’])\S/g, function (x) { return x.toUpperCase(); });
+    return k || label;
+  }
+
   function reportCard(monthKey) {
     var m = state.months.find(function (x) { return x.month === monthKey; });
     var resume = resumeButton(monthKey);
-    if (resume && (!m || !(m.bankLines || []).length)) return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent</h3></div>' + resume + '</section>';
     if (!m || !(m.bankLines || []).length) {
-      return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent</h3></div><p class="note">Importe le relevé de ' + esc(monthOnly(monthKey)) + ' pour voir tes dépenses par catégorie.</p>' +
-        '<button type="button" class="btn quiet" data-bank-import data-demo-lock>' + icon('plus') + 'Importer un relevé (CSV)</button></section>';
+      return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent</h3>' + resume + '</div>' +
+        (resume ? '<p class="note">Termine le classement du relevé pour voir le bilan de ' + esc(monthOnly(monthKey)) + '.</p>' :
+          '<p class="note">Importe le relevé de ' + esc(monthOnly(monthKey)) + ' pour voir tes dépenses par catégorie.</p><button type="button" class="btn quiet" data-bank-import data-demo-lock>' + icon('plus') + 'Importer un relevé (CSV)</button>') + '</section>';
     }
     var cur = monthSpending(m);
-    var prev = state.months.filter(function (x) { return x.month < monthKey && (x.bankLines || []).length; }).slice(0, 3).map(monthSpending);
+    var prev = state.months.filter(function (x) { return x.month < monthKey && (x.bankLines || []).length; }).slice(-3).map(monthSpending);
     var avg = function (c) { return prev.length ? prev.reduce(function (s, p) { return s + (p.cats[c] || 0); }, 0) / prev.length : null; };
     var avgTotal = prev.length ? prev.reduce(function (s, p) { return s + p.total; }, 0) / prev.length : null;
     var list = Object.keys(cur.cats).map(function (c) { return { label: c, value: cur.cats[c], avg: avg(c) }; }).filter(function (x) { return Math.abs(x.value) >= 0.005; }).sort(function (a, b) { return b.value - a.value; });
@@ -293,32 +324,61 @@
       if (a === null) return '';
       if (!a) return v > 0 ? '<em class="up">nouveau</em>' : '';
       var p = (v / a - 1) * 100;
-      return Math.abs(p) < 5 ? '<em>stable</em>' : '<em class="' + (p > 0 ? 'up' : 'down') + '">' + (p > 0 ? '+' : '') + Math.round(p) + ' %</em>';
+      return Math.abs(p) < 5 ? '<em>stable</em>' : '<em class="' + (p > 0 ? 'up' : 'down') + '">' + (p > 0 ? '↑ ' : '↓ ') + Math.abs(Math.round(p)) + ' %</em>';
     };
     /* Pistes d'effort : catégories en nette hausse, achats répétés chez le même commerçant, petites dépenses qui s'additionnent. */
     var tips = [];
-    list.forEach(function (x) { if (x.avg !== null && x.value - x.avg >= 20 && x.value > x.avg * 1.2) tips.push('<b>' + esc(x.label) + '</b> : ' + money0(x.value) + ', soit ' + money0(x.value - x.avg) + ' de plus que ta moyenne (' + money0(x.avg) + ').'); });
+    list.forEach(function (x) { if (x.avg !== null && x.value - x.avg >= 20 && x.value > x.avg * 1.2) tips.push({ c: x.label, title: x.label, amount: x.value, text: money0(x.value - x.avg) + ' de plus que ta moyenne (' + money0(x.avg) + ')' }); });
     Object.keys(cur.merchants).map(function (k) { return cur.merchants[k]; }).filter(function (x) { return x.count >= 2 && x.total >= 30; }).sort(function (a, b) { return b.total - a.total; }).slice(0, 2)
-      .forEach(function (x) { tips.push('<b>' + esc(x.label) + '</b> : ' + x.count + ' fois ce mois-ci, ' + money0(x.total) + ' au total.'); });
+      .forEach(function (x) { tips.push({ c: 'Shopping & vêtements', title: merchantName(x.label), amount: x.total, text: x.count + ' fois ce mois-ci' }); });
     var small = (m.bankLines || []).filter(function (l) { return (l.action === 'perso' || l.action === 'debit-perso') && Math.abs(l.amount) < 20; });
     var smallTotal = small.reduce(function (s, l) { return s + Math.abs(l.amount); }, 0);
-    if (small.length >= 5) tips.push('<b>Petites dépenses</b> (moins de 20 €) : ' + small.length + ' achats pour ' + money0(smallTotal) + '.');
-    if (list[0] && list[0].label !== 'Autre' && list[0].value > cur.total * 0.3) tips.push('<b>' + esc(list[0].label) + '</b> pèse ' + Math.round(list[0].value / cur.total * 100) + ' % de tes dépenses courantes.');
-    var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
-    return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div>' + resume +
-      '<div class="year-figs"><div><span class="label">Dépenses courantes</span><b>' + money0(cur.total) + '</b>' + (avgTotal !== null ? '<small>' + delta(cur.total, avgTotal) + ' vs moyenne</small>' : '') + '</div>' +
-      '<div><span class="label">Charges fixes prélevées</span><b>' + money0(cur.fixed) + '</b></div><div><span class="label">Total sorti</span><b>' + money0(cur.total + cur.fixed) + '</b></div>' +
-      (cur.indy ? '<div><span class="label">Versé par Indy</span><b>' + money0(cur.indy) + '</b><small>pour info, non compté</small></div>' : '') + '</div>' +
-      (cur.incomeTotal || cur.fromSavings || cur.toSavings ? '<div class="bk-money">' +
-        (cur.incomeTotal ? '<div><span>Autres rentrées</span><b>+ ' + money0(cur.incomeTotal) + '</b><small>' + Object.keys(cur.income).map(function (k) { return esc(k) + ' ' + money0(cur.income[k]); }).join(' · ') + '</small></div>' : '') +
-        (cur.fromSavings ? '<div><span>Pris sur l’épargne</span><b>' + money0(cur.fromSavings) + '</b><small>non compté</small></div>' : '') +
-        (cur.toSavings ? '<div><span>Mis de côté</span><b>' + money0(cur.toSavings) + '</b><small>non compté</small></div>' : '') + '</div>' : '') +
-      '<div class="hbars bk-bars">' + list.map(function (x) {
-        return '<div class="hbar"><span>' + esc(x.label) + '</span><i><b data-w="' + Math.max(3, x.value / max * 100) + '"></b></i><strong>' + money0(x.value) + ' ' + delta(x.value, x.avg) + '</strong></div>';
-      }).join('') + '</div>' +
-      (prev.length ? '' : '<p class="note">La comparaison avec ta moyenne apparaîtra dès le prochain relevé importé.</p>') +
-      (tips.length ? '<div class="bk-tips"><h4>Où faire des efforts</h4><ul>' + tips.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ul></div>' : '') +
-      (top.length ? '<div class="bk-top"><h4>Plus grosses dépenses</h4>' + top.map(function (l) { return '<div><span>' + shortDate(l.date) + ' · ' + esc(l.label) + '</span><b>' + money(Math.abs(l.amount)) + '</b></div>'; }).join('') + '</div>' : '') +
+    if (small.length >= 5) tips.push({ c: 'Courses', title: 'Petites dépenses', amount: smallTotal, text: small.length + ' achats de moins de 20 €' });
+    if (list[0] && list[0].label !== 'Autre' && list[0].value > cur.total * 0.3) tips.push({ c: list[0].label, title: list[0].label, amount: list[0].value, text: Math.round(list[0].value / cur.total * 100) + ' % de tes dépenses courantes' });
+    var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.action !== 'to-savings' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
+
+    var out = cur.total + cur.fixed, inn = cur.indy + cur.incomeTotal, rest = inn - out;
+    var flowMax = Math.max(out, inn, 1);
+    var pct = function (v, of) { return Math.max(0, Math.min(100, v / of * 100)); };
+    var catRow = function (x) {
+      var st = catStyle(x.label);
+      return '<div class="bk-cat" style="--c:' + st.color + '">' + catBadge(x.label) + '<span class="bk-cat-name">' + esc(x.label.replace(/ \(essence, gasoil\)/, '')) + '</span>' +
+        '<i><b data-w="' + Math.max(3, x.value / max * 100) + '"></b></i><strong>' + money0(x.value) + delta(x.value, x.avg) + '</strong></div>';
+    };
+    var notes = [];
+    if (cur.fromSavings) notes.push('dont ' + money0(cur.fromSavings) + ' pris sur l’épargne');
+    if (cur.toSavings) notes.push(money0(cur.toSavings) + ' mis de côté');
+
+    return '<section class="card bk-report">' +
+      '<div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><div class="bk-head-actions">' + resume + '<button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div></div>' +
+      '<div class="bk-hero">' +
+        '<div class="bk-out"><span class="bk-kicker">Sorti de ton compte</span><b class="bk-big">' + money0(out) + '</b>' +
+          (avgTotal !== null ? '<small class="bk-vs">Dépenses courantes ' + delta(cur.total, avgTotal) + ' vs ta moyenne</small>' : '') +
+          '<div class="bk-split"><span class="cur" style="width:' + pct(cur.total, out || 1) + '%"></span><span class="fix" style="width:' + pct(cur.fixed, out || 1) + '%"></span></div>' +
+          '<div class="bk-legend"><span><i class="cur"></i>Dépenses courantes <b>' + money0(cur.total) + '</b></span><span><i class="fix"></i>Charges fixes <b>' + money0(cur.fixed) + '</b></span></div>' +
+        '</div>' +
+        '<div class="bk-flow">' +
+          '<div class="bk-flow-row in"><span>Entré</span><i><b style="width:' + pct(inn, flowMax) + '%"></b></i><strong>' + money0(inn) + '</strong></div>' +
+          '<div class="bk-flow-row out"><span>Sorti</span><i><b style="width:' + pct(out, flowMax) + '%"></b></i><strong>' + money0(out) + '</strong></div>' +
+          '<div class="bk-rest ' + (rest >= 0 ? 'pos' : 'neg') + '"><span>Solde du mois</span><b>' + (rest >= 0 ? '+ ' : '− ') + money0(Math.abs(rest)) + '</b></div>' +
+          '<small>' + [cur.indy ? 'Indy ' + money0(cur.indy) : '', cur.incomeTotal ? 'autres rentrées ' + money0(cur.incomeTotal) : ''].filter(Boolean).join(' + ') + (notes.length ? ' · ' + notes.join(' · ') : '') + '</small>' +
+        '</div>' +
+      '</div>' +
+      '<div class="bk-cols">' +
+        '<div><h4>Par catégorie</h4><div class="bk-cats">' + list.slice(0, 5).map(catRow).join('') + '</div>' +
+          (list.length > 5 ? '<details class="bk-more"><summary>Voir les ' + (list.length - 5) + ' autres</summary><div class="bk-cats">' + list.slice(5).map(catRow).join('') + '</div></details>' : '') +
+          (prev.length ? '' : '<p class="note">La comparaison avec ta moyenne apparaîtra dès le prochain relevé importé.</p>') +
+        '</div>' +
+        '<div>' +
+          (tips.length ? '<h4>Où faire des efforts</h4><div class="bk-tips">' + tips.slice(0, 3).map(function (t) {
+            return '<div class="bk-tip">' + catBadge(t.c) + '<span><b>' + esc(t.title) + '</b><small>' + esc(t.text) + '</small></span><strong>' + money0(t.amount) + '</strong></div>';
+          }).join('') + '</div>' : '') +
+          (top.length ? '<h4>Plus grosses dépenses</h4><div class="bk-top">' + top.map(function (l) {
+            var name = merchantName(l.label);
+            return '<div><span class="bk-init" style="--c:' + catStyle(l.category).color + '">' + esc(name.charAt(0)) + '</span><span class="bk-top-name"><b>' + esc(name) + '</b><small>' + shortDate(l.date) + (l.category ? ' · ' + esc(l.category.replace(/^(Pro|Rentrée) · /, '').replace(/ \(essence, gasoil\)/, '')) : '') + '</small></span><strong>' + money(Math.abs(l.amount)) + '</strong></div>';
+          }).join('') + '</div>' : '') +
+        '</div>' +
+      '</div>' +
       '</section>';
   }
 
