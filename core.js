@@ -93,6 +93,8 @@
       if (!s.bankRules.some(function (r) { return r.key === 'VIR INST NEOPURE SOUNDS'; })) s.bankRules.push({ key: 'VIR INST NEOPURE SOUNDS', amount: null, lastAmount: null, action: 'indy', label: '', category: '', fixedId: '', note: 'Salaire Indy, saisi à la main' });
       s.bankHideSeeded = true;
     }
+    /* Relevés commencés : le fichier et les choix en cours, pour reprendre le classement plus tard. */
+    s.bankPending = (Array.isArray(s.bankPending) ? s.bankPending : []).filter(function (p) { return p && p.id && typeof p.text === 'string'; });
     s.bankSeen = Array.isArray(s.bankSeen) ? s.bankSeen.filter(function (x) { return typeof x === 'string'; }) : [];
     if (!Array.isArray(s.shortcuts) || s.shortcuts.length !== 3) s.shortcuts = DEFAULT_SHORTCUTS.map(function (x) { return Object.assign({}, x); });
     if (s.bricks && typeof s.bricks === 'object') {

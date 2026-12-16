@@ -42,13 +42,22 @@
   function shortDate(d) { return d.slice(8, 10) + '/' + d.slice(5, 7); }
 
   /* ---------- Classement automatique ---------- */
-  function classify(parsed) {
+  function classify(parsed, draft) {
     var used = {};
+    draft = draft || {};
     return parsed.lines.map(function (l) {
       /* Virements émis (vers un autre compte, un proche…) : à redemander chaque mois, donc pas retenus par défaut. */
       var transfer = l.amount < 0 && /^VIR(EMENT)?\b/.test(l.key) && !/PERMANENT/.test(l.key);
       var line = Object.assign({}, l, { action: '', category: '', fixedId: '', debitLabel: '', origin: '', retain: !transfer, done: state.bankSeen.indexOf(l.id) !== -1 });
       if (line.done) return line;
+      /* Choix déjà faits sur cette ligne lors d'une séance précédente : ils priment. */
+      var d = draft[l.id];
+      if (d && d.action && (d.action !== 'fixed' || fixedLabel(d.fixedId))) {
+        Object.assign(line, { action: d.action, category: d.category || '', fixedId: d.fixedId || '', debitLabel: d.debitLabel || '', retain: d.retain !== false, origin: 'draft' });
+        line.near = line.action ? [] : C.fixedNear(state, line);
+        if (line.action === 'fixed') used[line.month + line.fixedId] = true;
+        return line;
+      }
       var rule = C.matchBankRule(state.bankRules, line);
       /* Lien vers une charge supprimée ou terminée ce mois-là : on redemande plutôt que de se tromper. */
       if (rule && rule.action === 'fixed' && !state.fixed.some(function (f) { return f.id === rule.fixedId && C.fixedActive(f, line.month); })) rule = null;
@@ -129,17 +138,37 @@
       '<span class="chip ' + (todo ? 'warn' : 'ok') + '">' + (todo ? todo + ' à classer' : 'Tout est classé') + '</span>';
   }
 
+  function pendingId(parsed) { return parsed.open && parsed.close ? parsed.open.date + '/' + parsed.close.date + '/' + parsed.lines.length : ''; }
+  function findPending(id) { return (state.bankPending || []).find(function (p) { return p.id === id; }); }
+  /* Garde le relevé et les choix des lignes pas encore importées ; le retire quand tout est importé. */
+  function keepPending(parsed, text, fileName, lines) {
+    var id = pendingId(parsed), left = lines.filter(function (l) { return !l.done; });
+    state.bankPending = (state.bankPending || []).filter(function (p) { return p.id !== id; });
+    if (!left.length) return 0;
+    var draft = {};
+    left.forEach(function (l) { if (l.action && l.origin !== 'rule' && l.origin !== 'fixed' && l.origin !== 'urssaf') draft[l.id] = { action: l.action, category: l.category, fixedId: l.fixedId, debitLabel: l.debitLabel, retain: l.retain }; });
+    var months = left.map(function (l) { return l.month; }).filter(function (m, i, a) { return a.indexOf(m) === i; });
+    state.bankPending.push({ id: id, fileName: fileName || 'Relevé', text: text, draft: draft, left: left.filter(function (l) { return !lineReady(l); }).length, months: months, saved: new Date().toISOString() });
+    return left.length;
+  }
   function openImport(text, fileName) {
     var parsed = C.parseBankCsv(text);
     if (parsed.errors.length || !parsed.lines.length) { toast(parsed.errors[0] || 'Aucun mouvement trouvé dans ce fichier.'); return; }
-    var lines = classify(parsed);
+    var prior = findPending(pendingId(parsed));
+    var lines = classify(parsed, prior && prior.draft);
     var onlyTodo = false;
     var balance = parsed.balanceOk
       ? '<div class="bk-check ok">Solde vérifié : ' + money(parsed.open.balance) + ' au ' + shortDate(parsed.open.date) + ' → ' + money(parsed.close.balance) + ' au ' + shortDate(parsed.close.date) + '</div>'
       : '<div class="bk-check bad">' + (parsed.diff === null ? 'Soldes de début et de fin introuvables dans le fichier' : 'Le solde ne tombe pas juste (écart de ' + money(parsed.diff) + ')') + ' : import impossible. Vérifie que le fichier est complet.</div>';
     var body = '<p class="import-note">' + esc(fileName || 'Relevé') + ' · tes recettes ne sont pas touchées : seules les dépenses et débits sont ajoutés au mois.</p>' + balance +
       '<div class="chips bk-sum" data-bk-sum></div><label class="bk-filter"><input type="checkbox" data-bk-filter> Afficher seulement les lignes à classer</label><div class="bk-list" data-bk-list></div>';
-    openSheet('Importer un relevé', body, '<span class="preview" data-bk-left></span><button type="button" class="btn quiet" data-close>Annuler</button><button class="btn" type="submit" data-bk-go>Importer</button>', function (form, modal) {
+    openSheet('Importer un relevé', body, '<span class="preview" data-bk-left></span><button type="button" class="btn quiet" data-close>Annuler</button><button type="button" class="btn quiet" data-bk-later>Garder pour plus tard</button><button class="btn" type="submit" data-bk-go>Importer</button>', function (form, modal) {
+      q('[data-bk-later]', form).onclick = function () {
+        if (!parsed.balanceOk) { toast('Le solde ne tombe pas juste : ce fichier ne peut pas être gardé.'); return; }
+        var left = keepPending(parsed, text, fileName, lines);
+        save(); closeSheet(); render();
+        toast(left ? 'Relevé gardé : tes choix sont enregistrés, rien n’est encore importé' : 'Rien à garder : tout est déjà importé');
+      };
       modal.classList.add('wide');
       var list = q('[data-bk-list]', form);
       var paint = function () {
@@ -150,8 +179,10 @@
         q('[data-bk-sum]', form).innerHTML = summary(lines);
         var todo = lines.filter(function (l) { return !lineReady(l); }).length;
         var go = q('[data-bk-go]', form);
-        go.disabled = !parsed.balanceOk || todo > 0;
-        q('[data-bk-left]', form).textContent = !parsed.balanceOk ? 'Solde incorrect' : todo ? todo + ' ligne' + (todo > 1 ? 's' : '') + ' à classer' : 'Prêt à importer';
+        var ready = lines.filter(function (l) { return !l.done && lineReady(l); }).length;
+        go.disabled = !parsed.balanceOk || !ready;
+        go.textContent = todo && ready ? 'Importer les ' + ready + ' classées' : 'Importer';
+        q('[data-bk-left]', form).textContent = !parsed.balanceOk ? 'Solde incorrect' : todo ? todo + ' ligne' + (todo > 1 ? 's' : '') + ' à classer, gardée' + (todo > 1 ? 's' : '') + ' pour plus tard' : 'Prêt à importer';
       };
       var update = function (el) {
         var row = el.closest('[data-i]'), l = lines[Number(row.dataset.i)], k = el.dataset.bk;
@@ -177,15 +208,17 @@
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         if (!parsed.balanceOk) return;
-        if (lines.some(function (l) { return !lineReady(l); })) { toast('Il reste des lignes à classer.'); return; }
-        var todo = lines.filter(function (l) { return !l.done; });
+        /* Import partiel : seules les lignes entièrement classées sont importées, le reste est gardé avec tes choix. */
+        var todo = lines.filter(function (l) { return !l.done && lineReady(l); });
+        if (!todo.length) return;
         var r = C.applyBankImport(state, todo, 'releve:' + parsed.open.date + '/' + parsed.close.date);
         if (r.error) { toast(r.error); return; }
-        todo.forEach(function (l) { if (l.retain) C.rememberBankRule(state, l); });
+        todo.forEach(function (l) { if (l.retain) C.rememberBankRule(state, l); l.done = true; });
+        var left = keepPending(parsed, text, fileName, lines);
         save(); closeSheet();
         if (r.months.length) { state.dashboardMonth = r.months[r.months.length - 1]; ui.view = 'dashboard'; }
         ui.animate = true; render();
-        toast(r.months.length ? 'Relevé importé : ' + r.months.map(monthName).join(', ') : 'Rien de nouveau dans ce relevé');
+        toast(left ? todo.length + ' lignes importées · ' + left + ' gardée' + (left > 1 ? 's' : '') + ' pour plus tard' : r.months.length ? 'Relevé importé : ' + r.months.map(monthName).join(', ') : 'Rien de nouveau dans ce relevé');
       });
       paint();
     });
@@ -220,8 +253,17 @@
     var total = Object.keys(cats).reduce(function (s, k) { return s + cats[k]; }, 0);
     return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length, indy: indy };
   }
+  function resumeButton(monthKey) {
+    var p = (state.bankPending || []).find(function (x) { return !monthKey || (x.months || []).indexOf(monthKey) !== -1; });
+    if (!p) return '';
+    var n = Object.keys(p.draft || {}).length;
+    return '<div class="bk-resume"><span>Relevé en cours : <b>' + esc(p.fileName) + '</b>' + (p.left ? ' · ' + p.left + ' ligne' + (p.left > 1 ? 's' : '') + ' à classer' : '') + (n ? ' · ' + n + ' choix gardé' + (n > 1 ? 's' : '') : '') + '. Le bilan ci-dessous est incomplet.</span>' +
+      '<button type="button" class="btn" data-bank-resume="' + esc(p.id) + '" data-demo-lock>Reprendre</button></div>';
+  }
   function reportCard(monthKey) {
     var m = state.months.find(function (x) { return x.month === monthKey; });
+    var resume = resumeButton(monthKey);
+    if (resume && (!m || !(m.bankLines || []).length)) return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent</h3></div>' + resume + '</section>';
     if (!m || !(m.bankLines || []).length) {
       return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent</h3></div><p class="note">Importe le relevé de ' + esc(monthOnly(monthKey)) + ' pour voir tes dépenses par catégorie.</p>' +
         '<button type="button" class="btn quiet" data-bank-import data-demo-lock>' + icon('plus') + 'Importer un relevé (CSV)</button></section>';
@@ -248,7 +290,7 @@
     if (small.length >= 5) tips.push('<b>Petites dépenses</b> (moins de 20 €) : ' + small.length + ' achats pour ' + money0(smallTotal) + '.');
     if (list[0] && list[0].label !== 'Autre' && list[0].value > cur.total * 0.3) tips.push('<b>' + esc(list[0].label) + '</b> pèse ' + Math.round(list[0].value / cur.total * 100) + ' % de tes dépenses courantes.');
     var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
-    return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div>' +
+    return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div>' + resume +
       '<div class="year-figs"><div><span class="label">Dépenses courantes</span><b>' + money0(cur.total) + '</b>' + (avgTotal !== null ? '<small>' + delta(cur.total, avgTotal) + ' vs moyenne</small>' : '') + '</div>' +
       '<div><span class="label">Charges fixes prélevées</span><b>' + money0(cur.fixed) + '</b></div><div><span class="label">Total sorti</span><b>' + money0(cur.total + cur.fixed) + '</b></div>' +
       (cur.indy ? '<div><span class="label">Versé par Indy</span><b>' + money0(cur.indy) + '</b><small>pour info, non compté</small></div>' : '') + '</div>' +
@@ -263,7 +305,15 @@
 
   document.addEventListener('click', function (e) {
     if (e.target.closest('[data-bank-import]')) { e.preventDefault(); if (state.demoMode) { toast('Indisponible en mode démo'); return; } pick(); }
+    var res = e.target.closest('[data-bank-resume]');
+    if (res) { e.preventDefault(); resume(res.dataset.bankResume); }
   });
 
-  window.FOSBank = { pick: pick, open: openImport, reportCard: reportCard, monthSpending: monthSpending, CATEGORIES: CATEGORIES, PRO_CATEGORIES: PRO_CATEGORIES };
+  /* Reprend un relevé gardé, avec les choix déjà faits. */
+  function resume(id) {
+    var p = id ? findPending(id) : (state.bankPending || [])[0];
+    if (!p) { toast('Aucun relevé en cours.'); return; }
+    openImport(p.text, p.fileName);
+  }
+  window.FOSBank = { pending: function () { return state.bankPending || []; }, resume: resume, pick: pick, open: openImport, reportCard: reportCard, monthSpending: monthSpending, CATEGORIES: CATEGORIES, PRO_CATEGORIES: PRO_CATEGORIES };
 }());
