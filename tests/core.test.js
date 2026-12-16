@@ -1,0 +1,110 @@
+/* Tests des calculs (chiffres fictifs). Lancer : node --test tests/*.test.js */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../core.js');
+
+function state(extra) {
+  return C.normalize(Object.assign({ bncTaxRate: 24.6, bicTaxRate: 21.2, months: [] }, extra));
+}
+function month(id, v) { return Object.assign(C.emptyMonth(id), v); }
+
+test('URSSAF : seulement BNC + BIC, arrondi ligne par ligne', () => {
+  const s = state();
+  const r = C.calc(s, month('2026-03', { bnc: 1000, bic: 500, cdd: 2000, sacem: 300 }));
+  assert.equal(r.bncContribution, 246);
+  assert.equal(r.bicContribution, 106);
+  assert.equal(r.cfpContribution, Math.round(1500 * 0.1 / 100));
+  assert.equal(r.cciContribution, Math.round(1500 * 0.044 / 100));
+  assert.equal(r.vlContribution, 0);
+  assert.equal(r.urssaf, 246 + 106 + 2 + 1);
+  assert.equal(r.revenue, 3800);
+});
+
+test('Versement libératoire ajouté quand il est activé', () => {
+  const s = state({ vlEnabled: true });
+  const r = C.calc(s, month('2026-03', { bnc: 1000, bic: 1000 }));
+  assert.equal(r.vlContribution, 22 + 17);
+});
+
+test('TVA neutre dans « dans ta poche »', () => {
+  const s = state();
+  const sans = C.calc(s, month('2026-03', { bnc: 1000, variable: 120 }));
+  const avec = C.calc(s, month('2026-03', { bnc: 1000, variable: 120, vatCollected: 200, vatDeduct: 20 }));
+  assert.equal(avec.vat, 180);
+  assert.equal(avec.pocket - sans.pocket, 20); /* seule la TVA récupérée allège les dépenses */
+});
+
+test('Charges annuelles ramenées au mois', () => {
+  const s = state({ fixed: [{ amount: 1200, frequency: 'annual', scope: 'pro' }, { amount: 50, scope: 'perso' }] });
+  assert.equal(C.fixedTotal(s, 'pro'), 100);
+  assert.equal(C.fixedTotal(s, 'perso'), 50);
+});
+
+test('Mois en double : la dernière saisie est gardée', () => {
+  const s = state({ months: [month('2026-01', { bnc: 100 }), month('2026-01', { bnc: 999 })] });
+  assert.equal(s.months.length, 1);
+  assert.equal(s.months[0].bnc, 999);
+});
+
+test('Ancien champ « autres » fusionné dans le CDD une seule fois', () => {
+  const s = state({ months: [month('2026-01', { other: 50, cdd: 100 })] });
+  assert.equal(s.months[0].cdd, 150);
+  const again = C.normalize(JSON.parse(JSON.stringify(s)));
+  assert.equal(again.months[0].cdd, 150);
+});
+
+test('Seuil : un mois sauté compte pour zéro dans la moyenne', () => {
+  const s = state({ months: [month('2026-01', { bnc: 10000 }), month('2026-04', { bnc: 10000 })] });
+  const t = C.threshold(s, 2026, 37500);
+  assert.equal(t.micro, 20000);
+  /* 20 000 € sur 4 mois = 5 000 €/mois, il reste 17 500 € -> 4 mois après avril */
+  assert.equal(t.crossing, '2026-08');
+});
+
+test('Seuil dépassé', () => {
+  const s = state({ months: [month('2026-01', { bnc: 40000 })] });
+  assert.equal(C.threshold(s, 2026, 37500).crossed, true);
+});
+
+test('Prélèvement URSSAF : M+2 le 1er du mois', () => {
+  const s = state({ months: [month('2026-10', { bnc: 1000 }), month('2026-11', { bnc: 2000 })] });
+  const u = C.urssafUpcoming(s, new Date(2026, 11, 16));
+  assert.equal(u.paymentMonth, '2027-01');
+  assert.equal(u.period, '2026-11');
+  assert.equal(u.total, C.calc(s, s.months.find(m => m.month === '2026-11')).urssaf);
+  assert.equal(u.last.period, '2026-10');
+});
+
+test('Répartition par activité : la case déclarée du mois prime', () => {
+  const s = state({ activities: [{ id: 'a', label: 'Agence', kind: 'bnc' }] });
+  const t = C.splitTotals(s, { a: 500, '~bic': 100 }, { a: 'bic' });
+  assert.equal(t.bnc, 0);
+  assert.equal(t.bic, 600);
+});
+
+test('Acomptes TVA réel simplifié : 55 % juillet, 40 % décembre', () => {
+  const s = state({ months: [month('2025-06', { vatCollected: 2000 }), month('2026-06', { vatCollected: 500 })] });
+  const v = C.vatSchedule(s, new Date(2026, 6, 1));
+  assert.equal(v.next.label, 'Acompte de juillet');
+  assert.equal(v.next.amount, 1100);
+});
+
+test('Charge limitée à une période : comptée seulement ces mois-là', () => {
+  const s = state({ fixed: [
+    { label: 'Taxe 2026', amount: 1200, frequency: 'annual', scope: 'perso', from: '2026-01', to: '2026-12' },
+    { label: 'Taxe 2027', amount: 2400, frequency: 'annual', scope: 'perso', from: '2027-01' },
+    { label: 'Mutuelle', amount: 50, scope: 'perso' }
+  ] });
+  assert.equal(C.fixedTotal(s, 'perso', '2025-12'), 50);
+  assert.equal(C.fixedTotal(s, 'perso', '2026-06'), 150);
+  assert.equal(C.fixedTotal(s, 'perso', '2027-03'), 250);
+  assert.equal(C.calc(s, month('2026-06', {})).personal, 150);
+  assert.equal(C.calc(s, month('2027-06', {})).personal, 250);
+});
+
+test('Période invalide ignorée', () => {
+  const s = state({ fixed: [{ amount: 10, from: 'n’importe quoi' }] });
+  assert.equal(s.fixed[0].from, '');
+  assert.equal(C.fixedTotal(s, null, '2020-01'), 10);
+});
