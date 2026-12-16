@@ -712,3 +712,4 @@ body.apercu .pop-months button.on,body.apercu .pop-days button.on{background:var
 .pocket-detail p{margin:2px 0 0;font-size:12px;color:var(--muted)}
 .acts-more{margin-top:10px}.acts-more summary{cursor:pointer;color:var(--purple-strong,#6a3fc8);font-size:var(--fs-s);font-weight:750;list-style:none}
 .acts-more summary::-webkit-details-marker{display:none}.acts-more summary span{color:var(--muted);font-weight:500}.acts-more[open] summary{margin-bottom:10px}
+.import-note{margin:0 0 12px;font-size:var(--fs-s);color:var(--muted)}

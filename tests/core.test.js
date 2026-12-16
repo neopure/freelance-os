@@ -148,3 +148,26 @@ test('Recettes N-1 : le même mois de l’année d’avant si rien n’est saisi
   assert.equal(C.lastYearRevenue(s, dec), 1000);
   assert.equal(C.lastYearRevenue(s, Object.assign({}, dec, { lastYear: 700 })), 700);
 });
+
+test('Import d’un mois : ajoute sans remplacer, refuse un doublon', () => {
+  const s = state({ months: [month('2026-11', { bnc: 2000, personal: 100 })] });
+  const p = C.checkMonthPatch({ type: 'freelance-os-month', version: 1, id: 'lcl-2026-11', month: '2026-11', add: { personal: 400.5, variable: 21.6 }, debits: [{ label: 'Prélèvement à la source', amount: 123 }] });
+  assert.ok(!p.error);
+  assert.ok(!C.applyMonthPatch(s, p).error);
+  const m = s.months[0];
+  assert.equal(m.bnc, 2000);
+  assert.equal(m.personal, 500.5);
+  assert.equal(m.variable, 21.6);
+  assert.equal(m.debits.length, 1);
+  assert.match(C.applyMonthPatch(s, p).error, /déjà été importé/);
+  assert.equal(s.months[0].personal, 500.5);
+  /* le mois survit à une relecture */
+  const again = C.normalize(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(again.months[0].imports, ['lcl-2026-11']);
+});
+
+test('Import d’un mois : montant invalide refusé en entier', () => {
+  assert.ok(C.checkMonthPatch({ type: 'freelance-os-month', version: 1, id: 'x', month: '2026-11', add: { personal: -5 } }).error);
+  assert.ok(C.checkMonthPatch({ type: 'freelance-os-month', version: 1, id: 'x', month: '2026-11', debits: [{ label: 'a', amount: 'abc' }] }).error);
+  assert.ok(C.checkMonthPatch({ type: 'autre' }).error);
+});

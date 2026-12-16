@@ -380,6 +380,11 @@
     reader.onload = function () {
       var payload;
       try { payload = JSON.parse(reader.result); } catch (_) { return notify('Ce fichier n’est pas une sauvegarde Freelance OS.'); }
+      /* Import d'un mois (préparé depuis un relevé) : il s'ajoute au mois, avec un aperçu, sans toucher au reste. */
+      if (payload && payload.type === 'freelance-os-month') {
+        if (window.FreelanceOS && window.FreelanceOS.importMonth) window.FreelanceOS.importMonth(payload);
+        return;
+      }
       if (!isUseful(payload)) return notify('Ce fichier ne contient aucune donnée Freelance OS.');
       ask('Importer ce fichier ?', 'Les données de ce compte seront remplacées. Une archive de la version actuelle est gardée dans ton Drive.', 'Importer').then(function (ok) {
       if (!ok) return;

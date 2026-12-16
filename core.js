@@ -168,6 +168,34 @@
       return { activity: a, total: sum(months, function (m) { return num(m.split && m.split[a.id]); }) };
     });
   }
+  /* Fichier « mois » préparé à partir d'un relevé bancaire : il ne fait qu'ajouter à un mois, jamais remplacer.
+     Renvoie le contenu vérifié, ou une erreur en clair. */
+  var PATCH_FIELDS = ['personal', 'variable', 'invest'];
+  function checkMonthPatch(p) {
+    if (!p || p.type !== 'freelance-os-month' || p.version !== 1) return { error: 'Ce fichier n’est pas un import de mois Freelance OS.' };
+    if (!/^\d{4}-\d{2}$/.test(p.month || '')) return { error: 'Mois manquant ou invalide dans le fichier.' };
+    if (!p.id || typeof p.id !== 'string') return { error: 'Identifiant d’import manquant.' };
+    var add = {}, bad = false;
+    PATCH_FIELDS.forEach(function (k) { var v = p.add && p.add[k] != null ? Number(p.add[k]) : 0; if (!Number.isFinite(v) || v < 0) bad = true; add[k] = Math.round((v || 0) * 100) / 100; });
+    var debits = (Array.isArray(p.debits) ? p.debits : []).map(function (d) {
+      var a = Number(d && d.amount);
+      if (!Number.isFinite(a) || a <= 0 || !d.label) bad = true;
+      return { label: String(d && d.label || '').trim(), amount: Math.round(a * 100) / 100, scope: d && d.scope === 'pro' ? 'pro' : 'perso' };
+    });
+    if (bad) return { error: 'Un montant du fichier est invalide : rien n’a été importé.' };
+    return { month: p.month, id: p.id, source: String(p.source || ''), add: add, debits: debits };
+  }
+  /* Applique un import vérifié ; refuse le même import deux fois. */
+  function applyMonthPatch(state, patch) {
+    var m = state.months.find(function (x) { return x.month === patch.month; });
+    if (m && Array.isArray(m.imports) && m.imports.indexOf(patch.id) !== -1) return { error: 'Ce relevé a déjà été importé dans ce mois.' };
+    if (!m) { m = normalize({ months: [emptyMonth(patch.month)] }).months[0]; state.months.push(m); }
+    PATCH_FIELDS.forEach(function (k) { m[k] = Math.round((num(m[k]) + patch.add[k]) * 100) / 100; });
+    m.debits = (m.debits || []).concat(patch.debits);
+    m.imports = (Array.isArray(m.imports) ? m.imports : []).concat([patch.id]);
+    sortMonths(state);
+    return { month: m };
+  }
   /* Recettes du même mois l'année d'avant : la saisie manuelle si elle existe, sinon le mois N-1 déjà dans l'app. */
   function lastYearRevenue(state, m) {
     if (num(m.lastYear) > 0) return num(m.lastYear);
@@ -396,7 +424,7 @@
     KINDS: KINDS, splitTotals: splitTotals, activityTotals: activityTotals,
     normalize: normalize, sortMonths: sortMonths, load: load, persist: persist,
     monthlyAmount: monthlyAmount, periodMonths: periodMonths, fixedActive: fixedActive, fixedTotal: fixedTotal, fixedYear: fixedYear, calc: calc, monthsOfYear: monthsOfYear, years: years,
-    yearSummary: yearSummary, lastYearRevenue: lastYearRevenue, parseAmount: parseAmount, threshold: threshold, urssafUpcoming: urssafUpcoming, vatSchedule: vatSchedule, forecast: forecast,
+    yearSummary: yearSummary, lastYearRevenue: lastYearRevenue, parseAmount: parseAmount, checkMonthPatch: checkMonthPatch, applyMonthPatch: applyMonthPatch, threshold: threshold, urssafUpcoming: urssafUpcoming, vatSchedule: vatSchedule, forecast: forecast,
     bricksMetrics: bricksMetrics, bricksProjection: bricksProjection, parseBricksRows: parseBricksRows
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

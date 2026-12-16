@@ -873,7 +873,32 @@ var ACTIONS = {
   }
 };
 function setDemo(on) { state.demoMode = !!on; save(); ui.animate = true; render(); }
-window.FreelanceOS = { openActivities: function () { openActivities(); }, toggleDemo: function () { setDemo(!state.demoMode); }, isDemo: function () { return !!state.demoMode; } };
+/* Import d'un mois préparé depuis un relevé : aperçu avant / après, puis ajout au mois. */
+function importMonth(raw) {
+  var p = C.checkMonthPatch(raw);
+  if (p.error) { toast(p.error); return; }
+  var cur = state.months.find(function (x) { return x.month === p.month; });
+  if (cur && (cur.imports || []).indexOf(p.id) !== -1) { toast('Ce relevé a déjà été importé dans ce mois.'); return; }
+  var labels = { personal: 'Dépenses perso', variable: 'Dépenses pro', invest: 'Achat / investissement pro' };
+  var rows = Object.keys(labels).filter(function (k) { return p.add[k]; }).map(function (k) {
+    var before = cur ? C.num(cur[k]) : 0;
+    return '<div><span>' + labels[k] + '</span><b>' + money(before) + ' → ' + money(before + p.add[k]) + ' (+ ' + money(p.add[k]) + ')</b></div>';
+  }).join('') + p.debits.map(function (d) {
+    return '<div><span>Débit ' + (d.scope === 'pro' ? 'pro' : 'perso') + ' · ' + esc(d.label) + '</span><b>+ ' + money(d.amount) + '</b></div>';
+  }).join('');
+  var body = '<p class="import-note">' + (p.source ? esc(p.source) + '<br>' : '') + (cur ? 'Ajouté à ce qui est déjà saisi dans ' + esc(monthName(p.month)) + '. Les recettes ne changent pas.' : esc(monthName(p.month)) + ' n’existe pas encore : il sera créé.') + '</p>' +
+    '<div class="pocket-detail">' + (rows || '<div><span>Rien à ajouter</span></div>') + '</div>';
+  openSheet('Importer ' + esc(monthName(p.month)), body, '<button type="button" class="btn quiet" data-close>Annuler</button><button class="btn" type="submit">Importer</button>', function (form) {
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var r = C.applyMonthPatch(state, p);
+      if (r.error) { toast(r.error); return; }
+      save(); state.dashboardMonth = p.month; closeSheet(); render(); toast(monthName(p.month) + ' : import enregistré');
+    });
+  });
+}
+
+window.FreelanceOS = { importMonth: importMonth, openActivities: function () { openActivities(); }, toggleDemo: function () { setDemo(!state.demoMode); }, isDemo: function () { return !!state.demoMode; } };
 
 document.addEventListener('change', function (e) {
   if (e.target.matches('[data-action=bricks-rate]')) {
