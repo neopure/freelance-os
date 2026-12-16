@@ -283,3 +283,13 @@ test('Objectifs par année : migration, année suivante, répartition et verseme
   assert.equal(r.best.month, '2026-07');
   assert.equal(r.revenue, 4000);
 });
+
+test('Charges : compte payeur choisi ou déduit du relevé', () => {
+  const s = state({ fixed: [{ id: 'a', label: 'Loyer', amount: 500, scope: 'perso' }, { id: 'b', label: 'Logiciel', amount: 30, scope: 'pro', paidFrom: 'indy' }, { id: 'c', label: 'Box', amount: 20, scope: 'perso' }],
+    bankRules: [{ key: 'PRLV LOYER', amount: null, action: 'fixed', fixedId: 'a' }] });
+  assert.equal(C.fixedPayer(s, s.fixed[0]), 'bank');
+  assert.equal(C.fixedPayer(s, s.fixed[1]), 'indy');
+  assert.equal(C.fixedPayer(s, s.fixed[2]), '');
+  const by = C.fixedByPayer(s, '2026-11');
+  assert.equal(by.bank, 500); assert.equal(by.indy, 30); assert.equal(by.unknown, 20);
+});

@@ -11,7 +11,17 @@
   function pad(n) { return String(n).padStart(2, '0'); }
   /* Année à préparer : la suivante dès décembre, sinon l'année en cours. */
   function planYear(now) { now = now || new Date(); return String(now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear()); }
-  function inSeason(now) { now = now || new Date(); var m = now.getMonth(); return m === 11 || m <= 1; }
+  /* Le bilan n'a de sens qu'avec l'année complète : en décembre, il attend que décembre soit saisi ; dès janvier, il est proposé. */
+  function inSeason(now, year) {
+    now = now || new Date(); var m = now.getMonth();
+    if (m <= 1) return true;
+    return m === 11 && state.months.some(function (x) { return x.month === (Number(year) - 1) + '-12'; });
+  }
+  function missingMonths(base) {
+    var have = {}; state.months.forEach(function (x) { have[x.month] = true; });
+    var out = []; for (var i = 1; i <= 12; i++) if (!have[base + '-' + pad(i)]) out.push(monthOnly(base + '-' + pad(i)));
+    return out;
+  }
   function parse(v) { var n = C.parseAmount(String(v || '')); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0; }
   function plan(year) { return C.planFor(state, year) || {}; }
 
@@ -32,7 +42,7 @@
     year = String(year || planYear());
     var base = String(Number(year) - 1);
     var review = C.yearReview(state, base), p = plan(year), spend = spendingOf(base);
-    var baseGoal = C.goalFor(state, base);
+    var baseGoal = C.goalFor(state, base), missing = missingMonths(base);
     var vat = C.threshold(state, base, state.vatThreshold);
     var charges = state.fixed.filter(function (f) { return C.fixedActive(f, year + '-01') || C.fixedActive(f, base + '-12'); })
       .filter(function (f) { return C.fixedActive(f, year + '-01'); });
@@ -60,6 +70,7 @@
           (review.worst ? tile('Mois le plus calme', esc(monthOnly(review.worst.month)), money0(review.worst.revenue)) : '') +
           (spend.months ? tile('Dépenses courantes', money0(spend.average) + ' / mois', spend.cats.slice(0, 2).map(function (c) { return esc(c.label); }).join(', ') + ' en tête') : '') +
         '</div>' +
+        (missing.length ? '<p class="fy-warn">' + (missing.length === 1 ? missing[0].charAt(0).toUpperCase() + missing[0].slice(1) + ' pas encore saisi' : missing.length + ' mois pas encore saisis (' + missing.join(', ') + ')') + ' : le bilan porte sur ' + review.count + ' mois, et les objectifs proposés partent de ce CA. Mieux vaut le faire une fois l’année complète.</p>' : '') +
         (review.goal && review.goalPercent >= 100 ? '<p class="fy-win">Objectif ' + base + ' atteint. Bravo.</p>' : '') +
         '<p class="fy-sub">Quelques questions maintenant pour régler l’app sur ' + year + '. Tout reste modifiable ensuite.</p>'),
       step('Combien veux-tu te verser ?', 'Par mois, en ' + year + ', une fois l’URSSAF et tes charges pro payées.',
@@ -190,7 +201,7 @@
   function banners(now) {
     now = now || new Date();
     var out = [], year = planYear(now), p = plan(year);
-    if (inSeason(now) && !p.done && !p.dismissed) {
+    if (inSeason(now, year) && !p.done && !p.dismissed) {
       out.push('<div class="fy-banner season"><span class="fy-b-ico">✦</span><span><b>Ton bilan ' + (Number(year) - 1) + ' et ton cap ' + year + '</b><small>5 minutes pour faire le point et régler l’app sur ta nouvelle année.</small></span>' +
         '<button type="button" class="btn" data-fy-open="' + year + '" data-demo-lock>Commencer</button><button type="button" class="fy-x" data-fy-dismiss="' + year + '" aria-label="Plus tard" title="Plus tard (toujours dans Mon compte)">×</button></div>');
     }

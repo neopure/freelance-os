@@ -149,7 +149,9 @@
     if (!state.fixed.length) return RENDERERS_ORIGINAL.fixed();
     var total = C.fixedTotal(state);
     var count = state.fixed.filter(function (f) { return C.fixedActive(f); }).length;
-    return stage({ kicker: 'Charges fixes', big: n(total), soft: 'chaque mois · ' + count + ' charge' + (count > 1 ? 's' : ''),
+    var by = C.fixedByPayer(state, C.monthKey());
+    var payers = [['indy', 'sur Indy'], ['bank', 'sur ton compte'], ['other', 'ailleurs'], ['unknown', 'compte non précisé']].filter(function (p) { return by[p[0]] > 0; }).map(function (p) { return money0(by[p[0]]) + ' ' + p[1]; });
+    return stage({ kicker: 'Charges fixes', big: n(total), soft: 'chaque mois · ' + count + ' charge' + (count > 1 ? 's' : '') + (payers.length ? '<br>' + payers.join(' · ') : ''),
       stats: [['Pro', money0(C.fixedTotal(state, 'pro'))], ['Perso', money0(C.fixedTotal(state, 'perso'))], ['Sur ' + new Date().getFullYear(), money0(C.fixedYear(state, new Date().getFullYear()))]] }) +
       strip(RENDERERS_ORIGINAL.fixed(), ['.hero']);
   }

@@ -318,6 +318,14 @@ function fixedPeriod(f) {
   if (f.from) return 'dès ' + s(f.from);
   return '';
 }
+var PAYERS = { bank: 'Compte courant', indy: 'Indy', other: 'Autre compte' };
+function payerTag(f) { var p = C.fixedPayer(state, f); return p ? '<span class="tag tag-payer ' + p + '">' + PAYERS[p] + '</span>' : ''; }
+function payerChips() {
+  var b = C.fixedByPayer(state, C.monthKey());
+  return ['indy', 'bank', 'other', 'unknown'].filter(function (k) { return b[k] > 0; }).map(function (k) {
+    return '<span class="chip">' + (k === 'unknown' ? 'Compte non précisé' : 'Sur ' + (k === 'bank' ? 'ton compte' : PAYERS[k])) + ' <b>' + money(b[k]) + '</b></span>';
+  }).join('');
+}
 function viewFixed() {
   var total = C.fixedTotal(state), pro = C.fixedTotal(state, 'pro'), perso = C.fixedTotal(state, 'perso');
   var current = state.fixed.filter(function (f) { return C.fixedActive(f); });
@@ -332,7 +340,7 @@ function viewFixed() {
   var list = state.fixed.slice().sort(function (a, b) { return (C.fixedActive(b) - C.fixedActive(a)) || a.scope.localeCompare(b.scope) || C.monthlyAmount(b) - C.monthlyAmount(a); });
   return '<div class="stack stagger">' +
     '<div class="hero dark"><span class="label">Charges fixes · par mois</span><span class="big">' + n(total) + '</span>' +
-      '<div class="chips"><span class="chip">Pro <b>' + money(pro) + '</b></span><span class="chip">Perso <b>' + money(perso) + '</b></span><span class="chip">' + current.length + ' charge' + (current.length > 1 ? 's' : '') + '</span></div></div>' +
+      '<div class="chips"><span class="chip">Pro <b>' + money(pro) + '</b></span><span class="chip">Perso <b>' + money(perso) + '</b></span><span class="chip">' + current.length + ' charge' + (current.length > 1 ? 's' : '') + '</span>' + payerChips() + '</div></div>' +
     '<div class="card"><div class="card-head"><h3>Par catégorie</h3></div><div class="hbars">' + cats.map(function (c) {
       return '<div class="hbar"><span>' + esc(c.label) + '</span><i><b data-w="' + Math.max(3, c.value / max * 100) + '"></b></i><strong>' + money0(c.value) + '</strong></div>';
     }).join('') + '</div></div>' +
@@ -340,7 +348,7 @@ function viewFixed() {
     '<div class="table"><div class="tr head" style="grid-template-columns:' + cols + '"><span>Charge</span><span>Catégorie</span><span>Type</span><span class="r">Par mois</span></div>' +
     list.map(function (f) {
       var period = fixedPeriod(f), off = !C.fixedActive(f);
-      return '<div class="tr click m-card' + (off ? ' fixed-off' : '') + '" style="grid-template-columns:' + cols + '" data-action="edit-fixed" data-id="' + esc(f.id) + '" data-demo-lock><span class="strong">' + esc(f.label) + (f.frequency === 'annual' ? '<span class="tag">' + money0(f.amount) + ' / an</span>' : f.frequency === 'total' ? '<span class="tag">' + money0(f.amount) + ' en ' + C.periodMonths(f) + ' fois</span>' : '') + (period ? '<span class="tag tag-period">' + esc(period) + '</span>' : '') + '</span>' +
+      return '<div class="tr click m-card' + (off ? ' fixed-off' : '') + '" style="grid-template-columns:' + cols + '" data-action="edit-fixed" data-id="' + esc(f.id) + '" data-demo-lock><span class="strong">' + esc(f.label) + (f.frequency === 'annual' ? '<span class="tag">' + money0(f.amount) + ' / an</span>' : f.frequency === 'total' ? '<span class="tag">' + money0(f.amount) + ' en ' + C.periodMonths(f) + ' fois</span>' : '') + (period ? '<span class="tag tag-period">' + esc(period) + '</span>' : '') + payerTag(f) + '</span>' +
         '<span class="m-hide" style="color:var(--muted)">' + esc(f.category) + '</span><span class="m-hide" style="color:var(--muted)">' + (f.scope === 'pro' ? 'Pro' : 'Perso') + '</span><span class="r strong neg">' + money(C.monthlyAmount(f)) + '</span></div>';
     }).join('') + '</div></div>';
 }
@@ -719,6 +727,7 @@ function openFixed(id) {
     FOSUI.segField('frequency', 'Fréquence', [['monthly', 'Mensuelle'], ['annual', 'Annuelle'], ['total', 'Total à étaler']], f.frequency, true) +
     '<p class="field-hint full" data-total-hint' + (f.frequency === 'total' ? '' : ' hidden') + '>Montant total à régler, réparti sur les mois choisis ci-dessous. Ex. 1 680 € de septembre à décembre = 420 € par mois.</p>' +
     FOSUI.segField('scope', 'Type', [['pro', 'Pro'], ['perso', 'Perso']], f.scope) +
+    FOSUI.segField('paidFrom', 'Prélevée sur', [['bank', 'Compte courant'], ['indy', 'Indy'], ['other', 'Autre']], existing ? C.fixedPayer(state, existing) : (f.paidFrom || ''), true) +
     FOSUI.monthField('from', 'À partir de', f.from || '', false, 'Toujours') +
     FOSUI.monthField('to', 'Jusqu’à', f.to || '', false, 'Sans fin') +
     '<div class="field full"><label>Catégorie</label><input type="hidden" name="category" value="' + esc(f.category) + '"><div class="segmented wrap" data-seg="category">' + cats.map(function (c) { return '<button type="button" data-v="' + esc(c) + '" class="' + (c === f.category ? 'on' : '') + '">' + esc(c) + '</button>'; }).join('') + '</div></div></div>';
@@ -743,7 +752,7 @@ function openFixed(id) {
       var from = form.elements.from.value, to = form.elements.to.value;
       if (from && to && to < from) { toast('La fin doit venir après le début'); return; }
       if (form.elements.frequency.value === 'total' && !(from && to)) { toast('Choisis le premier et le dernier mois de paiement'); return; }
-      var data = Object.assign({}, existing || {}, { id: existing ? existing.id : C.uid(), label: label, amount: val(form, 'amount'), category: form.elements.category.value, scope: form.elements.scope.value, frequency: form.elements.frequency.value, from: from, to: to });
+      var data = Object.assign({}, existing || {}, { id: existing ? existing.id : C.uid(), label: label, amount: val(form, 'amount'), category: form.elements.category.value, scope: form.elements.scope.value, frequency: form.elements.frequency.value, from: from, to: to, paidFrom: form.elements.paidFrom.value });
       if (existing) state.fixed = state.fixed.map(function (x) { return x === existing ? data : x; }); else state.fixed.push(data);
       if (unlinked.length) state.bankRules = state.bankRules.filter(function (r) { return unlinked.indexOf(r) === -1; });
       save(); closeSheet(); render(); toast('Charge enregistrée');

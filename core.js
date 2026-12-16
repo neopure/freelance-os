@@ -60,7 +60,7 @@
     s.fixed = (Array.isArray(s.fixed) ? s.fixed : []).map(function (f) {
       /* Période facultative (mois de début et de fin inclus) : une taxe foncière qui change chaque année, un abonnement résilié… */
       var period = function (v) { return /^\d{4}-\d{2}$/.test(v || '') ? v : ''; };
-      return Object.assign({}, f, { id: f.id || uid(), label: f.label || 'Charge', amount: num(f.amount), category: f.category || 'Autre charge fixe', scope: f.scope || 'pro', frequency: f.frequency || 'monthly', from: period(f.from), to: period(f.to) });
+      return Object.assign({}, f, { id: f.id || uid(), label: f.label || 'Charge', amount: num(f.amount), category: f.category || 'Autre charge fixe', scope: f.scope || 'pro', frequency: f.frequency || 'monthly', from: period(f.from), to: period(f.to), paidFrom: ['bank', 'indy', 'other'].indexOf(f.paidFrom) !== -1 ? f.paidFrom : '' });
     });
     var months = Array.isArray(s.months) ? s.months : [];
     s.months = months.filter(function (m) { return m && /^\d{4}-\d{2}$/.test(m.month || m.id); }).map(function (m) {
@@ -149,6 +149,24 @@
   /* Une charge compte pour un mois donné seulement si ce mois est dans sa période. */
   function fixedActive(f, key) { key = key || monthKey(); return (!f.from || key >= f.from) && (!f.to || key <= f.to); }
   /* Charges du mois « key » (par défaut le mois en cours). */
+  /* Compte qui paie une charge : choisi dans sa fiche, sinon « compte courant » dès qu'elle a été retrouvée sur un relevé. */
+  function fixedPayer(state, f) {
+    if (f.paidFrom) return f.paidFrom;
+    var seen = (state.bankRules || []).some(function (r) { return r.action === 'fixed' && r.fixedId === f.id; }) ||
+      (state.months || []).some(function (m) { return (m.bankLines || []).some(function (l) { return l.action === 'fixed' && l.fixedId === f.id; }); });
+    return seen ? 'bank' : '';
+  }
+  /* Charges du mois réparties par compte payeur (montants ramenés au mois). */
+  function fixedByPayer(state, key) {
+    var out = { bank: 0, indy: 0, other: 0, unknown: 0, list: [] };
+    state.fixed.forEach(function (f) {
+      if (!fixedActive(f, key)) return;
+      var p = fixedPayer(state, f), a = monthlyAmount(f);
+      out[p || 'unknown'] += a;
+      out.list.push({ fixed: f, payer: p, amount: a });
+    });
+    return out;
+  }
   function fixedTotal(state, scope, key) {
     return state.fixed.reduce(function (sum, f) { return (!scope || f.scope === scope) && fixedActive(f, key) ? sum + monthlyAmount(f) : sum; }, 0);
   }
@@ -632,7 +650,7 @@
   }
 
   var api = {
-    goalFor: goalFor, planFor: planFor, monthWeights: monthWeights, monthGoal: monthGoal, seasonWeights: seasonWeights, revenueForPay: revenueForPay, yearReview: yearReview,
+    fixedPayer: fixedPayer, fixedByPayer: fixedByPayer, goalFor: goalFor, planFor: planFor, monthWeights: monthWeights, monthGoal: monthGoal, seasonWeights: seasonWeights, revenueForPay: revenueForPay, yearReview: yearReview,
     KEY: KEY, MONTH_FIELDS: MONTH_FIELDS, num: num, uid: uid, monthKey: monthKey, emptyMonth: emptyMonth,
     KINDS: KINDS, splitTotals: splitTotals, activityTotals: activityTotals,
     normalize: normalize, sortMonths: sortMonths, load: load, persist: persist,

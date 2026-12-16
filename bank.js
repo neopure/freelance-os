@@ -358,16 +358,35 @@
     if (cur.toSavings && !plan.savings) notes.push(money0(cur.toSavings) + ' mis de côté');
     var saved = cur.toSavings - cur.fromSavings;
 
+    /* L'addition du mois, la même que le chiffre de l'accueil : toutes les charges fixes comptent, y compris celles payées par Indy. */
+    var t = C.calc(state, m), by = C.fixedByPayer(state, monthKey);
+    var payerNote = [['indy', 'sur Indy'], ['bank', 'sur ton compte'], ['other', 'ailleurs'], ['unknown', 'compte à préciser']].filter(function (p) { return by[p[0]] > 0.005; }).map(function (p) { return money0(by[p[0]]) + ' ' + p[1]; }).join(' · ');
+    /* Charges payées par le compte courant mais absentes du relevé de ce mois. */
+    var missingFixed = by.list.filter(function (x) { return x.payer === 'bank' && x.fixed.frequency === 'monthly' && !(m.bankLines || []).some(function (l) { return l.action === 'fixed' && l.fixedId === x.fixed.id; }); });
+    var addRow = function (sign, label, value, note, cls) {
+      if (!value && cls !== 'total') return '';
+      return '<div class="bk-add-row ' + (cls || '') + '"><span class="bk-add-sign">' + sign + '</span><span class="bk-add-label">' + label + (note ? '<small>' + note + '</small>' : '') + '</span><b>' + money0(Math.abs(value)) + '</b></div>';
+    };
+    var addition = '<div class="bk-add">' +
+      addRow('', 'Encaissé en ' + esc(monthOnly(monthKey)), t.revenue, 'ce que tu as saisi pour le mois') +
+      addRow('+', 'Autres rentrées', t.extra) +
+      addRow('+', 'TVA récupérée', t.vatDeduct) +
+      addRow('−', 'URSSAF', t.urssaf) +
+      addRow('−', 'Charges fixes', t.fixed, payerNote + (missingFixed.length ? ' · <em class="up">' + missingFixed.length + ' pas vue' + (missingFixed.length > 1 ? 's' : '') + ' sur le relevé</em>' : '')) +
+      addRow('−', 'Dépenses courantes', t.spent, 'relevé et saisies du mois') +
+      addRow('−', 'Débits du mois', t.debits) +
+      '<div class="bk-add-row total ' + (t.pocket >= 0 ? 'pos' : 'neg') + '"><span class="bk-add-sign">=</span><span class="bk-add-label">Dans ta poche</span><b>' + (t.pocket < 0 ? '− ' : '') + money(Math.abs(t.pocket)) + '</b></div>' +
+      (missingFixed.length ? '<p class="bk-add-miss">Pas vues sur le relevé : ' + missingFixed.map(function (x) { return esc(x.fixed.label); }).join(', ') + '. Si elles sont payées ailleurs, indique-le dans leur fiche (Charges → « Prélevée sur »).</p>' : '') +
+    '</div>';
+
     return '<section class="card bk-report">' +
       '<div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><div class="bk-head-actions">' + resume + '<button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div></div>' +
       '<div class="bk-hero">' +
-        '<div class="bk-out"><span class="bk-kicker">Sorti de ton compte</span><b class="bk-big">' + money0(out) + '</b>' +
-          (avgTotal !== null ? '<small class="bk-vs">Dépenses courantes ' + delta(cur.total, avgTotal) + ' vs ta moyenne</small>' : '') +
-          '<div class="bk-split"><span class="cur" style="width:' + pct(cur.total, out || 1) + '%"></span><span class="fix" style="width:' + pct(cur.fixed, out || 1) + '%"></span></div>' +
-          '<div class="bk-legend"><span><i class="cur"></i>Dépenses courantes <b>' + money0(cur.total) + '</b></span><span><i class="fix"></i>Charges fixes <b>' + money0(cur.fixed) + '</b></span></div>' +
+        '<div class="bk-out"><span class="bk-kicker">Ton mois, de l’encaissé à ta poche</span>' + addition +
           (plan.budget ? '<div class="bk-budget' + (cur.total > plan.budget ? ' over' : '') + '"><span>Budget dépenses courantes</span><i><b style="width:' + pct(cur.total, plan.budget) + '%"></b></i><small>' + (cur.total > plan.budget ? money0(cur.total - plan.budget) + ' au-dessus de ' + money0(plan.budget) : 'reste ' + money0(plan.budget - cur.total) + ' sur ' + money0(plan.budget)) + '</small></div>' : '') +
         '</div>' +
-        '<div class="bk-flow">' +
+        '<div class="bk-flow"><span class="bk-kicker">Sur ton compte courant</span>' +
+          (avgTotal !== null ? '<small class="bk-vs">Dépenses courantes du relevé ' + delta(cur.total, avgTotal) + ' vs ta moyenne</small>' : '') +
           '<div class="bk-flow-row in"><span>Entré</span><i><b style="width:' + pct(inn, flowMax) + '%"></b></i><strong>' + money0(inn) + '</strong></div>' +
           '<div class="bk-flow-row out"><span>Sorti</span><i><b style="width:' + pct(out, flowMax) + '%"></b></i><strong>' + money0(out) + '</strong></div>' +
           '<div class="bk-rest ' + (rest >= 0 ? 'pos' : 'neg') + '"><span>Solde du mois</span><b>' + (rest >= 0 ? '+ ' : '− ') + money0(Math.abs(rest)) + '</b></div>' +
