@@ -718,8 +718,19 @@ function openFixed(id) {
     FOSUI.monthField('from', 'À partir de', f.from || '', false, 'Toujours') +
     FOSUI.monthField('to', 'Jusqu’à', f.to || '', false, 'Sans fin') +
     '<div class="field full"><label>Catégorie</label><input type="hidden" name="category" value="' + esc(f.category) + '"><div class="segmented wrap" data-seg="category">' + cats.map(function (c) { return '<button type="button" data-v="' + esc(c) + '" class="' + (c === f.category ? 'on' : '') + '">' + esc(c) + '</button>'; }).join('') + '</div></div></div>';
+  /* Libellés du relevé bancaire reconnus comme cette charge (appris à l'import). */
+  var links = existing ? (state.bankRules || []).filter(function (r) { return r.action === 'fixed' && r.fixedId === existing.id; }) : [];
+  var unlinked = [];
+  if (existing) body += '<div class="field full"><label>Reconnue sur le relevé bancaire</label>' + (links.length
+    ? '<div class="fixed-links">' + links.map(function (r, i) { return '<div class="fixed-link" data-link="' + i + '"><span>' + esc(r.key) + (r.amount != null ? ' · ' + money(r.amount) : '') + '</span><button type="button" data-unlink="' + i + '" aria-label="Retirer ce lien" title="Retirer ce lien">×</button></div>'; }).join('') + '</div>'
+    : '<p class="field-hint">Aucun libellé lié pour l’instant : à l’import d’un relevé, choisis cette charge dans le menu de la ligne, elle sera reconnue ensuite.</p>') + '</div>';
   var foot = '<span class="preview"></span>' + (existing ? '<button type="button" class="btn danger" data-delete>Supprimer</button>' : '') + '<button class="btn" type="submit">Enregistrer</button>';
   openSheet(existing ? 'Modifier la charge' : 'Nouvelle charge', body, foot, function (form) {
+    form.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-unlink]'); if (!b) return;
+      unlinked.push(links[Number(b.dataset.unlink)]);
+      b.closest('[data-link]').remove();
+    });
     form.elements.frequency.addEventListener('change', function () { q('[data-total-hint]', form).hidden = form.elements.frequency.value !== 'total'; });
     form.addEventListener('submit', function (e) {
       e.preventDefault();
@@ -730,6 +741,7 @@ function openFixed(id) {
       if (form.elements.frequency.value === 'total' && !(from && to)) { toast('Choisis le premier et le dernier mois de paiement'); return; }
       var data = Object.assign({}, existing || {}, { id: existing ? existing.id : C.uid(), label: label, amount: val(form, 'amount'), category: form.elements.category.value, scope: form.elements.scope.value, frequency: form.elements.frequency.value, from: from, to: to });
       if (existing) state.fixed = state.fixed.map(function (x) { return x === existing ? data : x; }); else state.fixed.push(data);
+      if (unlinked.length) state.bankRules = state.bankRules.filter(function (r) { return unlinked.indexOf(r) === -1; });
       save(); closeSheet(); render(); toast('Charge enregistrée');
     });
     var del = q('[data-delete]', form);
@@ -737,6 +749,8 @@ function openFixed(id) {
       FOSUI.confirm('Supprimer « ' + f.label + ' » ?', '', 'Supprimer', true).then(function (ok) {
         if (!ok) return;
         state.fixed = state.fixed.filter(function (x) { return x !== existing; });
+        /* Ses liens avec le relevé disparaissent avec elle : ces lignes seront redemandées. */
+        state.bankRules = (state.bankRules || []).filter(function (r) { return !(r.action === 'fixed' && r.fixedId === existing.id); });
         save(); closeSheet(); render(); toast('Charge supprimée');
       });
     };

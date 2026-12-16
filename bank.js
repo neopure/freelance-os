@@ -50,7 +50,8 @@
       var line = Object.assign({}, l, { action: '', category: '', fixedId: '', debitLabel: '', origin: '', retain: !transfer, done: state.bankSeen.indexOf(l.id) !== -1 });
       if (line.done) return line;
       var rule = C.matchBankRule(state.bankRules, line);
-      if (rule && rule.action === 'fixed' && !fixedLabel(rule.fixedId)) rule = null;
+      /* Lien vers une charge supprimée ou terminée ce mois-là : on redemande plutôt que de se tromper. */
+      if (rule && rule.action === 'fixed' && !state.fixed.some(function (f) { return f.id === rule.fixedId && C.fixedActive(f, line.month); })) rule = null;
       if (rule) {
         line.action = rule.action; line.category = rule.category || '';
         line.fixedId = rule.fixedId || ''; line.debitLabel = rule.label || ''; line.origin = 'rule';
@@ -88,10 +89,23 @@
     var hint = !l.action && l.near && l.near.length ? '<small class="bk-hint">Proche de : ' + l.near.map(function (f) { return esc(f.label) + ' (' + money(C.monthlyAmount(f)) + ')'; }).join(', ') + '</small>' : '';
     var controls = '';
     if (!l.done) {
-      controls = '<select data-bk="action" aria-label="Classement">' + opt('', 'Choisir…', l.action) + C.bankActionsFor(l).map(function (a) { return opt(a, C.BANK_ACTIONS[a], l.action); }).join('') + '</select>';
+      /* Un seul menu : le classement, ou directement la charge fixe à laquelle lier ce prélèvement. */
+      var cur = l.action === 'fixed' ? 'fixed:' + l.fixedId : l.action;
+      var actions = C.bankActionsFor(l).filter(function (a) { return a !== 'fixed'; });
+      var charges = '';
+      if (l.amount < 0) {
+        var near = (l.near || []).map(function (f) { return f.id; });
+        var list = state.fixed.filter(function (f) { return C.fixedActive(f, l.month); })
+          .sort(function (a, b) { return (near.indexOf(b.id) !== -1) - (near.indexOf(a.id) !== -1) || a.label.localeCompare(b.label); });
+        charges = '<optgroup label="Lier à une charge fixe (déjà comptée)">' + list.map(function (f) {
+          return opt('fixed:' + f.id, (near.indexOf(f.id) !== -1 ? '≈ ' : '') + f.label + ' · ' + money(C.monthlyAmount(f)), cur);
+        }).join('') + '</optgroup>';
+      }
+      controls = '<select data-bk="action" aria-label="Classement">' + opt('', 'Choisir…', cur) + actions.map(function (a) { return opt(a, C.BANK_ACTIONS[a], cur); }).join('') + charges + '</select>';
       if (l.action === 'fixed') {
-        var actives = state.fixed.filter(function (f) { return C.fixedActive(f, l.month); });
-        controls += '<select data-bk="fixedId" aria-label="Charge fixe">' + opt('', 'Quelle charge ?', l.fixedId) + actives.map(function (f) { return opt(f.id, f.label + ' · ' + money(C.monthlyAmount(f)), l.fixedId); }).join('') + '</select>';
+        var f0 = state.fixed.find(function (f) { return f.id === l.fixedId; });
+        var planned = f0 ? C.monthlyAmount(f0) : 0;
+        if (f0 && Math.abs(planned - Math.abs(l.amount)) >= 0.005) controls += '<small class="bk-gap">Prévu ' + money(planned) + ' · prélevé ' + money(Math.abs(l.amount)) + '</small>';
       }
       if (ACTION_NEEDS_CATEGORY[l.action]) controls += '<select data-bk="category" aria-label="Catégorie">' + opt('', isPro(l.action) ? 'Catégorie pro…' : 'Catégorie…', l.category) + categoriesFor(l.action).map(function (c) { return opt(c, c.replace(/^Pro · /, ''), l.category); }).join('') + '</select>';
       if (l.action && l.action.indexOf('debit') === 0) controls += '<input type="text" data-bk="debitLabel" value="' + esc(l.debitLabel) + '" placeholder="Nom du débit (ex. ' + esc(l.label.slice(0, 24)) + ')">';
@@ -146,12 +160,12 @@
           l[k] = el.value;
           if (k === 'action') {
             l.origin = '';
+            if (/^fixed:/.test(l.action)) { l.fixedId = l.action.slice(6); l.action = 'fixed'; l.retain = true; }
             /* Passer de perso à pro (ou l'inverse) : la catégorie doit venir de la bonne liste. */
             if (categoriesFor(l.action).indexOf(l.category) === -1) l.category = guessCategory(l.key, l.action);
-            if (l.action === 'fixed' && !l.fixedId && l.near && l.near.length === 1) l.fixedId = l.near[0].id;
           }
         }
-        if (k === 'action' || k === 'fixedId') { row.outerHTML = rowHtml(l, Number(row.dataset.i)); }
+        if (k === 'action') { row.outerHTML = rowHtml(l, Number(row.dataset.i)); }
         else row.classList.toggle('is-todo', !lineReady(l));
         refresh();
       };
