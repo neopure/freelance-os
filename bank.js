@@ -5,8 +5,13 @@
 (function () {
   'use strict';
 
+  /* Catégories perso (ta consommation) et pro (dépenses de l'activité) : chaque classement propose la bonne liste. */
   var CATEGORIES = ['Courses', 'Restaurants & sorties', 'Shopping & vêtements', 'Beauté & soins', 'Cadeaux', 'Loisirs & voyages',
-    'Transport', 'Santé', 'Abonnements & téléphone', 'Maison', 'Banque & frais', 'Impôts & taxes', 'Activité pro', 'Autre'];
+    'Transport', 'Santé', 'Abonnements & téléphone', 'Maison', 'Banque & frais', 'Impôts & taxes', 'Autre'];
+  var PRO_CATEGORIES = ['Pro · Logiciels & abonnements', 'Pro · Matériel & équipement', 'Pro · Déplacements', 'Pro · Repas & réception',
+    'Pro · Communication & publicité', 'Pro · Formation', 'Pro · Sous-traitance', 'Pro · Banque & assurance pro', 'Pro · Téléphone & internet', 'Pro · Autre'];
+  function isPro(action) { return /pro$/.test(action || ''); }
+  function categoriesFor(action) { return isPro(action) ? PRO_CATEGORIES : CATEGORIES; }
   /* Première idée de catégorie d'après des enseignes courantes ; modifiable, et retenue ensuite par la règle. */
   var GUESS = [
     [/SUPER U|HYPER U|CARREFOUR|LIDL|AUCHAN|LECLERC|INTERMARCHE|MONOPRIX|FRANPRIX|CASINO|PICARD|BIOCOOP|GRAND FRAIS/, 'Courses'],
@@ -20,7 +25,17 @@
     [/COTISATION|FORFAIT|FRAIS|AGIOS|COMMISSION/, 'Banque & frais'],
     [/BOOKING|AIRBNB|ONEBOOKING|CINEMA|FNAC SPECTACLE|TICKET/, 'Loisirs & voyages']
   ];
-  function guessCategory(key) { for (var i = 0; i < GUESS.length; i++) if (GUESS[i][0].test(key + ' ')) return GUESS[i][1]; return ''; }
+  var GUESS_PRO = [
+    [/ANTHROPIC|OPENAI|ADOBE|CANVA|NOTION|GOOGLE|APPLE\.COM|MICROSOFT|DROPBOX|FIGMA|SPOTIFY/, 'Pro · Logiciels & abonnements'],
+    [/AUTOROUTE|PEAGE|SNCF|TOTAL|ESSO|SHELL|PARK|UBER(?! ?EATS)|TAM /, 'Pro · Déplacements'],
+    [/BOUYGUES|ORANGE|SFR|FREE/, 'Pro · Téléphone & internet'],
+    [/THOMANN|BOULANGER|DARTY|LDLC|FNAC/, 'Pro · Matériel & équipement']
+  ];
+  function guessCategory(key, action) {
+    var list = isPro(action) ? GUESS_PRO : GUESS;
+    for (var i = 0; i < list.length; i++) if (list[i][0].test(key + ' ')) return list[i][1];
+    return '';
+  }
   var ACTION_NEEDS_CATEGORY = { perso: 1, pro: 1, 'debit-perso': 1, 'debit-pro': 1, 'refund-perso': 1, 'refund-pro': 1 };
 
   function fixedLabel(id) { var f = state.fixed.find(function (x) { return x.id === id; }); return f ? f.label : ''; }
@@ -45,7 +60,9 @@
         if (hits.length === 1) { line.action = 'fixed'; line.fixedId = hits[0].id; line.origin = 'fixed'; }
       }
       if (line.action === 'fixed') used[line.month + line.fixedId] = true;
-      if (!line.category) line.category = guessCategory(line.key);
+      /* URSSAF : l'app la calcule déjà d'après tes recettes, le prélèvement ne doit jamais être compté en plus. */
+      if (!line.action && line.amount < 0 && /URSSAF/.test(line.key)) { line.action = 'ignore'; line.origin = 'urssaf'; line.retain = false; }
+      if (!line.category) line.category = guessCategory(line.key, line.action);
       line.near = line.action ? [] : C.fixedNear(state, line);
       return line;
     });
@@ -54,7 +71,7 @@
     if (l.done) return true;
     if (!l.action) return false;
     if (l.action === 'fixed') return !!fixedLabel(l.fixedId);
-    if (ACTION_NEEDS_CATEGORY[l.action] && !l.category) return false;
+    if (ACTION_NEEDS_CATEGORY[l.action] && categoriesFor(l.action).indexOf(l.category) === -1) return false;
     if (l.action.indexOf('debit') === 0 && !String(l.debitLabel || l.label).trim()) return false;
     return true;
   }
@@ -66,6 +83,7 @@
       : l.action === 'indy' ? '<span class="bk-badge indy">Virement Indy · non compté</span>'
       : l.origin === 'rule' ? '<span class="bk-badge rule">Règle</span>'
       : l.origin === 'fixed' ? '<span class="bk-badge fixed">Charge fixe reconnue</span>'
+      : l.origin === 'urssaf' ? '<span class="bk-badge fixed">URSSAF · déjà calculée par l’app</span>'
       : !l.action ? '<span class="bk-badge todo">À classer</span>' : '';
     var hint = !l.action && l.near && l.near.length ? '<small class="bk-hint">Proche de : ' + l.near.map(function (f) { return esc(f.label) + ' (' + money(C.monthlyAmount(f)) + ')'; }).join(', ') + '</small>' : '';
     var controls = '';
@@ -75,7 +93,7 @@
         var actives = state.fixed.filter(function (f) { return C.fixedActive(f, l.month); });
         controls += '<select data-bk="fixedId" aria-label="Charge fixe">' + opt('', 'Quelle charge ?', l.fixedId) + actives.map(function (f) { return opt(f.id, f.label + ' · ' + money(C.monthlyAmount(f)), l.fixedId); }).join('') + '</select>';
       }
-      if (ACTION_NEEDS_CATEGORY[l.action]) controls += '<select data-bk="category" aria-label="Catégorie">' + opt('', 'Catégorie…', l.category) + CATEGORIES.map(function (c) { return opt(c, c, l.category); }).join('') + '</select>';
+      if (ACTION_NEEDS_CATEGORY[l.action]) controls += '<select data-bk="category" aria-label="Catégorie">' + opt('', isPro(l.action) ? 'Catégorie pro…' : 'Catégorie…', l.category) + categoriesFor(l.action).map(function (c) { return opt(c, c.replace(/^Pro · /, ''), l.category); }).join('') + '</select>';
       if (l.action && l.action.indexOf('debit') === 0) controls += '<input type="text" data-bk="debitLabel" value="' + esc(l.debitLabel) + '" placeholder="Nom du débit (ex. ' + esc(l.label.slice(0, 24)) + ')">';
       if (l.action) controls += '<label class="bk-retain"><input type="checkbox" data-bk="retain"' + (l.retain ? ' checked' : '') + '> Retenir pour les prochains relevés</label>';
     }
@@ -124,7 +142,15 @@
       var update = function (el) {
         var row = el.closest('[data-i]'), l = lines[Number(row.dataset.i)], k = el.dataset.bk;
         if (k === 'retain') l.retain = el.checked;
-        else { l[k] = el.value; if (k === 'action') { l.origin = ''; if (l.action === 'fixed' && !l.fixedId && l.near && l.near.length === 1) l.fixedId = l.near[0].id; } }
+        else {
+          l[k] = el.value;
+          if (k === 'action') {
+            l.origin = '';
+            /* Passer de perso à pro (ou l'inverse) : la catégorie doit venir de la bonne liste. */
+            if (categoriesFor(l.action).indexOf(l.category) === -1) l.category = guessCategory(l.key, l.action);
+            if (l.action === 'fixed' && !l.fixedId && l.near && l.near.length === 1) l.fixedId = l.near[0].id;
+          }
+        }
         if (k === 'action' || k === 'fixedId') { row.outerHTML = rowHtml(l, Number(row.dataset.i)); }
         else row.classList.toggle('is-todo', !lineReady(l));
         refresh();
@@ -225,5 +251,5 @@
     if (e.target.closest('[data-bank-import]')) { e.preventDefault(); if (state.demoMode) { toast('Indisponible en mode démo'); return; } pick(); }
   });
 
-  window.FOSBank = { pick: pick, open: openImport, reportCard: reportCard, monthSpending: monthSpending, CATEGORIES: CATEGORIES };
+  window.FOSBank = { pick: pick, open: openImport, reportCard: reportCard, monthSpending: monthSpending, CATEGORIES: CATEGORIES, PRO_CATEGORIES: PRO_CATEGORIES };
 }());
