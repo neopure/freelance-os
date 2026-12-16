@@ -88,6 +88,11 @@
     s.bankRules = (Array.isArray(s.bankRules) ? s.bankRules : []).filter(function (r) { return r && r.key && BANK_ACTIONS[r.action]; }).map(function (r) {
       return { key: bankKey(r.key), amount: r.amount == null || r.amount === '' ? null : Math.abs(num(r.amount)), lastAmount: r.lastAmount == null ? null : num(r.lastAmount), action: r.action, label: String(r.label || ''), category: String(r.category || ''), fixedId: r.fixedId ? String(r.fixedId) : '', note: String(r.note || '') };
     });
+    /* Versements de salaire venant d'Indy : visibles, jamais comptés (Axel saisit lui-même ses recettes). */
+    if (!s.bankHideSeeded) {
+      if (!s.bankRules.some(function (r) { return r.key === 'VIR INST NEOPURE SOUNDS'; })) s.bankRules.push({ key: 'VIR INST NEOPURE SOUNDS', amount: null, lastAmount: null, action: 'indy', label: '', category: '', fixedId: '', note: 'Salaire Indy, saisi à la main' });
+      s.bankHideSeeded = true;
+    }
     s.bankSeen = Array.isArray(s.bankSeen) ? s.bankSeen.filter(function (x) { return typeof x === 'string'; }) : [];
     if (!Array.isArray(s.shortcuts) || s.shortcuts.length !== 3) s.shortcuts = DEFAULT_SHORTCUTS.map(function (x) { return Object.assign({}, x); });
     if (s.bricks && typeof s.bricks === 'object') {
@@ -176,7 +181,7 @@
   /* ---------- Relevé bancaire (CSV LCL) ---------- */
   var BANK_ACTIONS = {
     perso: 'Dépense perso', pro: 'Dépense pro', 'debit-perso': 'Débit perso', 'debit-pro': 'Débit pro',
-    fixed: 'Charge fixe déjà comptée', ignore: 'Ne pas compter', 'refund-perso': 'Remboursement perso', 'refund-pro': 'Remboursement pro'
+    fixed: 'Charge fixe déjà comptée', ignore: 'Ne pas compter', indy: 'Virement Indy (non compté)', 'refund-perso': 'Remboursement perso', 'refund-pro': 'Remboursement pro'
   };
   /* Libellé ramené à sa partie stable : sans accents, dates, références numériques ni espaces doubles. */
   function bankKey(label) {
@@ -220,7 +225,7 @@
     return pool.every(function (r) { return r.action === first.action && r.label === first.label && r.fixedId === first.fixedId && r.category === first.category; }) ? first : null;
   }
   /* Actions possibles selon le sens de la ligne. */
-  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'ignore'] : ['ignore', 'refund-perso', 'refund-pro']; }
+  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'ignore'] : ['ignore', 'indy', 'refund-perso', 'refund-pro']; }
   /* Montants qu'une charge fixe peut réellement prélever : mensuelle = son montant ;
      annuelle = en une fois ou par douzièmes ; « total à étaler » = une échéance. */
   function fixedPayments(f) {

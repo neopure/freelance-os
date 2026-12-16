@@ -43,9 +43,6 @@
         /* Charge fixe au centime près, et une seule possible ce mois-là : reconnue d'office. */
         var hits = C.fixedMatches(state, line).filter(function (f) { return !used[line.month + f.id]; });
         if (hits.length === 1) { line.action = 'fixed'; line.fixedId = hits[0].id; line.origin = 'fixed'; }
-        /* Argent reçu (virement de salaire, virement d'un proche…) : tes recettes, tu les saisis toi-même.
-           Seul un remboursement de paiement par carte reste à classer, pour être déduit de la dépense. */
-        else if (line.amount > 0 && !/^CB\b/.test(line.key)) { line.action = 'ignore'; line.origin = 'income'; line.retain = false; }
       }
       if (line.action === 'fixed') used[line.month + line.fixedId] = true;
       if (!line.category) line.category = guessCategory(line.key);
@@ -66,9 +63,9 @@
   function rowHtml(l, i) {
     var opt = function (v, label, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; };
     var badge = l.done ? '<span class="bk-badge done">Déjà importée</span>'
+      : l.action === 'indy' ? '<span class="bk-badge indy">Virement Indy · non compté</span>'
       : l.origin === 'rule' ? '<span class="bk-badge rule">Règle</span>'
       : l.origin === 'fixed' ? '<span class="bk-badge fixed">Charge fixe reconnue</span>'
-      : l.origin === 'income' ? '<span class="bk-badge income">Entrée · non comptée</span>'
       : !l.action ? '<span class="bk-badge todo">À classer</span>' : '';
     var hint = !l.action && l.near && l.near.length ? '<small class="bk-hint">Proche de : ' + l.near.map(function (f) { return esc(f.label) + ' (' + money(C.monthlyAmount(f)) + ')'; }).join(', ') + '</small>' : '';
     var controls = '';
@@ -90,11 +87,12 @@
     var todo = lines.filter(function (l) { return !lineReady(l); }).length;
     var rules = lines.filter(function (l) { return !l.done && l.origin === 'rule'; }).length;
     var fixed = lines.filter(function (l) { return !l.done && l.origin === 'fixed'; }).length;
-    var income = lines.filter(function (l) { return !l.done && l.origin === 'income'; }).length;
     var done = lines.filter(function (l) { return l.done; }).length;
+    var indy = lines.filter(function (l) { return !l.done && l.action === 'indy'; });
+    var indyTotal = indy.reduce(function (s, l) { return s + l.amount; }, 0);
     return '<span class="chip">' + lines.length + ' lignes</span>' + (rules ? '<span class="chip">' + rules + ' par tes règles</span>' : '') +
       (fixed ? '<span class="chip">' + fixed + ' charge' + (fixed > 1 ? 's' : '') + ' fixe' + (fixed > 1 ? 's' : '') + ' reconnue' + (fixed > 1 ? 's' : '') + '</span>' : '') +
-      (income ? '<span class="chip">' + income + ' entrée' + (income > 1 ? 's' : '') + ' non comptée' + (income > 1 ? 's' : '') + '</span>' : '') +
+      (indy.length ? '<span class="chip">' + indy.length + ' virement' + (indy.length > 1 ? 's' : '') + ' Indy · ' + money0(indyTotal) + ', non compté' + (indy.length > 1 ? 's' : '') + '</span>' : '') +
       (done ? '<span class="chip">' + done + ' déjà importée' + (done > 1 ? 's' : '') + '</span>' : '') +
       '<span class="chip ' + (todo ? 'warn' : 'ok') + '">' + (todo ? todo + ' à classer' : 'Tout est classé') + '</span>';
   }
@@ -107,7 +105,7 @@
     var balance = parsed.balanceOk
       ? '<div class="bk-check ok">Solde vérifié : ' + money(parsed.open.balance) + ' au ' + shortDate(parsed.open.date) + ' → ' + money(parsed.close.balance) + ' au ' + shortDate(parsed.close.date) + '</div>'
       : '<div class="bk-check bad">' + (parsed.diff === null ? 'Soldes de début et de fin introuvables dans le fichier' : 'Le solde ne tombe pas juste (écart de ' + money(parsed.diff) + ')') + ' : import impossible. Vérifie que le fichier est complet.</div>';
-    var body = '<p class="import-note">' + esc(fileName || 'Relevé') + ' · l’argent reçu n’est pas compté (tu saisis toi-même tes recettes Indy) ; seules les dépenses et débits sont ajoutés au mois.</p>' + balance +
+    var body = '<p class="import-note">' + esc(fileName || 'Relevé') + ' · tes recettes ne sont pas touchées : seules les dépenses et débits sont ajoutés au mois.</p>' + balance +
       '<div class="chips bk-sum" data-bk-sum></div><label class="bk-filter"><input type="checkbox" data-bk-filter> Afficher seulement les lignes à classer</label><div class="bk-list" data-bk-list></div>';
     openSheet('Importer un relevé', body, '<span class="preview" data-bk-left></span><button type="button" class="btn quiet" data-close>Annuler</button><button class="btn" type="submit" data-bk-go>Importer</button>', function (form, modal) {
       modal.classList.add('wide');
@@ -169,17 +167,18 @@
   /* ---------- Bilan mensuel ---------- */
   /* Dépenses d'un mois d'après les lignes du relevé : remboursements déduits, charges fixes à part. */
   function monthSpending(m) {
-    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {};
+    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {}, indy = 0;
     lines.forEach(function (l) {
       var a = Math.abs(l.amount);
       if (l.action === 'fixed') { fixed += a; return; }
       if (l.action === 'ignore') return;
+      if (l.action === 'indy') { indy += l.amount; return; }
       var sign = l.action.indexOf('refund') === 0 ? -1 : 1, c = l.category || 'Autre';
       cats[c] = (cats[c] || 0) + sign * a;
       if (sign > 0) { var key = C.bankKey(l.label).replace(/^(CB|PRLV SEPA|VIR INST|VIR SEPA|VIREMENT) /, ''); merchants[key] = merchants[key] || { label: key, total: 0, count: 0 }; merchants[key].total += a; merchants[key].count++; }
     });
     var total = Object.keys(cats).reduce(function (s, k) { return s + cats[k]; }, 0);
-    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length };
+    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length, indy: indy };
   }
   function reportCard(monthKey) {
     var m = state.months.find(function (x) { return x.month === monthKey; });
@@ -211,7 +210,8 @@
     var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
     return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div>' +
       '<div class="year-figs"><div><span class="label">Dépenses courantes</span><b>' + money0(cur.total) + '</b>' + (avgTotal !== null ? '<small>' + delta(cur.total, avgTotal) + ' vs moyenne</small>' : '') + '</div>' +
-      '<div><span class="label">Charges fixes prélevées</span><b>' + money0(cur.fixed) + '</b></div><div><span class="label">Total sorti</span><b>' + money0(cur.total + cur.fixed) + '</b></div></div>' +
+      '<div><span class="label">Charges fixes prélevées</span><b>' + money0(cur.fixed) + '</b></div><div><span class="label">Total sorti</span><b>' + money0(cur.total + cur.fixed) + '</b></div>' +
+      (cur.indy ? '<div><span class="label">Versé par Indy</span><b>' + money0(cur.indy) + '</b><small>pour info, non compté</small></div>' : '') + '</div>' +
       '<div class="hbars bk-bars">' + list.map(function (x) {
         return '<div class="hbar"><span>' + esc(x.label) + '</span><i><b data-w="' + Math.max(3, x.value / max * 100) + '"></b></i><strong>' + money0(x.value) + ' ' + delta(x.value, x.avg) + '</strong></div>';
       }).join('') + '</div>' +

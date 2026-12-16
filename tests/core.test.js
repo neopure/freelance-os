@@ -230,3 +230,16 @@ test('Relevé : import tout ou rien, sans doublon, recettes intactes', () => {
   assert.equal(s.months[0].personal, 12.5);
   assert.equal(s.months[0].bankLines.length, 5);
 });
+
+test('Relevé : virements Neopure Sounds marqués Indy, autres entrées à classer', () => {
+  const s = state({ months: [] });
+  const csv = '01/11/2026;0;;00000 TEST\n03/11/2026;1100;Virement;;;VIR INST Neopure Sounds;;\n04/11/2026;60;Virement;;;VIR INST Wero UN AMI;;\n30/11/2026;1160;;00000 TEST\n';
+  const p = C.parseBankCsv(csv);
+  assert.equal(C.matchBankRule(s.bankRules, p.lines[0]).action, 'indy');
+  assert.equal(C.matchBankRule(s.bankRules, p.lines[1]), null);
+  const r = C.applyBankImport(s, [Object.assign({}, p.lines[0], { action: 'indy' }), Object.assign({}, p.lines[1], { action: 'ignore' })]);
+  assert.ok(!r.error);
+  assert.equal(s.bankSeen.length, 2);
+  assert.equal(s.months[0].bankLines.length, 2);
+  assert.equal(C.calc(s, s.months[0]).revenue, 0); /* visible, jamais compté */
+});
