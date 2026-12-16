@@ -306,3 +306,19 @@ test('Compte commun : virement déduit, charges payées par le commun non dédui
   assert.ok(!r.error);
   assert.equal(before - C.calc(s, s.months[0]).pocket, 800);
 });
+
+test('Relevé : salaire déjà saisi, visible mais jamais compté', () => {
+  const s = state({ months: [month('2026-10', { cdd: 268.59 })] });
+  const csv = '01/10/2026;0;;00000 TEST\n28/10/2026;268,59;Virement;;;VIREMENT EMPLOYEUR TEST;;\n31/10/2026;268,59;;00000 TEST\n';
+  const p = C.parseBankCsv(csv);
+  assert.equal(p.balanceOk, true);
+  assert.ok(C.bankActionsFor(p.lines[0]).includes('salary'));
+  const before = C.calc(s, s.months[0]);
+  const r = C.applyBankImport(s, [Object.assign({}, p.lines[0], { action: 'salary' })]);
+  assert.ok(!r.error);
+  const after = C.calc(s, s.months[0]);
+  assert.equal(after.revenue, before.revenue);
+  assert.equal(after.pocket, before.pocket);
+  C.rememberBankRule(s, Object.assign({}, p.lines[0], { action: 'salary' }));
+  assert.equal(C.matchBankRule(s.bankRules, Object.assign({}, p.lines[0], { amount: 512.3 })).action, 'salary');
+});

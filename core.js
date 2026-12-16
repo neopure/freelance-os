@@ -217,7 +217,7 @@
   var BANK_ACTIONS = {
     perso: 'Dépense perso', pro: 'Dépense pro', 'debit-perso': 'Débit perso', 'debit-pro': 'Débit pro',
     fixed: 'Charge fixe déjà comptée', ignore: 'Ne pas compter', joint: 'Virement compte commun (loyer, courses…)',
-    income: 'Rentrée d’argent perso (vente, remboursement d’un proche…)', 'from-savings': 'Vient de mon épargne (non compté)', 'to-savings': 'Mis de côté sur mon épargne (non compté)', indy: 'Virement Indy (non compté)', 'refund-perso': 'Remboursement perso', 'refund-pro': 'Remboursement pro'
+    income: 'Rentrée d’argent perso (vente, remboursement d’un proche…)', 'from-savings': 'Vient de mon épargne (non compté)', 'to-savings': 'Mis de côté sur mon épargne (non compté)', indy: 'Virement Indy (non compté)', salary: 'Salaire / paie (déjà saisi dans le mois, non compté)', 'refund-perso': 'Remboursement perso', 'refund-pro': 'Remboursement pro'
   };
   /* Libellé ramené à sa partie stable : sans accents, dates, références numériques ni espaces doubles. */
   function bankKey(label) {
@@ -261,7 +261,7 @@
     return pool.every(function (r) { return r.action === first.action && r.label === first.label && r.fixedId === first.fixedId && r.category === first.category; }) ? first : null;
   }
   /* Actions possibles selon le sens de la ligne. */
-  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'joint', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'to-savings', 'ignore'] : ['income', 'from-savings', 'indy', 'refund-perso', 'refund-pro', 'ignore']; }
+  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'joint', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'to-savings', 'ignore'] : ['income', 'salary', 'from-savings', 'indy', 'refund-perso', 'refund-pro', 'ignore']; }
   /* Montants qu'une charge fixe peut réellement prélever : mensuelle = son montant ;
      annuelle = en une fois ou par douzièmes ; « total à étaler » = une échéance. */
   function fixedPayments(f) {

@@ -105,6 +105,7 @@
     var opt = function (v, label, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; };
     var badge = l.done ? '<span class="bk-badge done">Déjà importée</span>'
       : l.action === 'indy' ? '<span class="bk-badge indy">Virement Indy · non compté</span>'
+      : l.action === 'salary' ? '<span class="bk-badge indy">Salaire · déjà saisi, non compté</span>'
       : l.origin === 'rule' ? '<span class="bk-badge rule">Règle</span>'
       : l.origin === 'fixed' ? '<span class="bk-badge fixed">Charge fixe reconnue</span>'
       : l.origin === 'urssaf' ? '<span class="bk-badge fixed">URSSAF · déjà calculée par l’app</span>'
@@ -207,6 +208,8 @@
           if (k === 'action') {
             l.origin = '';
             if (/^fixed:/.test(l.action)) { l.fixedId = l.action.slice(6); l.action = 'fixed'; l.retain = true; }
+            /* Une paie revient chaque mois : retenue d'office (le montant peut varier, la règle porte sur le libellé). */
+            if (l.action === 'salary' || l.action === 'indy') l.retain = true;
             /* Passer de perso à pro (ou l'inverse) : la catégorie doit venir de la bonne liste. */
             if (categoriesFor(l.action).indexOf(l.category) === -1) l.category = guessCategory(l.key, l.action);
           }
@@ -255,12 +258,14 @@
   /* ---------- Bilan mensuel ---------- */
   /* Dépenses d'un mois d'après les lignes du relevé : remboursements déduits, charges fixes à part. */
   function monthSpending(m) {
-    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {}, indy = 0, joint = 0, income = {}, incomeTotal = 0, fromSavings = 0, toSavings = 0;
+    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {}, indy = 0, salary = 0, joint = 0, income = {}, incomeTotal = 0, fromSavings = 0, toSavings = 0;
     lines.forEach(function (l) {
       var a = Math.abs(l.amount);
       if (l.action === 'fixed') { fixed += a; return; }
       if (l.action === 'ignore') return;
       if (l.action === 'indy') { indy += l.amount; return; }
+      /* Paie d'un employeur (CDD…) : tu la saisis toi-même dans le mois, le relevé ne fait que la montrer. */
+      if (l.action === 'salary') { salary += l.amount; return; }
       if (l.action === 'joint') { joint += a; return; }
       if (l.action === 'from-savings') { fromSavings += Math.abs(l.amount); return; }
       if (l.action === 'to-savings') { toSavings += Math.abs(l.amount); return; }
@@ -270,7 +275,7 @@
       if (sign > 0) { var key = C.bankKey(l.label).replace(/^(CB|PRLV SEPA|VIR INST|VIR SEPA|VIREMENT) /, ''); merchants[key] = merchants[key] || { label: key, total: 0, count: 0 }; merchants[key].total += a; merchants[key].count++; }
     });
     var total = Object.keys(cats).reduce(function (s, k) { return s + cats[k]; }, 0);
-    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length, joint: joint, indy: indy, income: income, incomeTotal: incomeTotal, fromSavings: fromSavings, toSavings: toSavings };
+    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length, joint: joint, indy: indy, salary: salary, income: income, incomeTotal: incomeTotal, fromSavings: fromSavings, toSavings: toSavings };
   }
   function resumeButton(monthKey) {
     var p = (state.bankPending || []).find(function (x) { return !monthKey || (x.months || []).indexOf(monthKey) !== -1; });
@@ -346,7 +351,7 @@
     tips = tips.filter(function (t) { if (seenTip[t.title]) return false; seenTip[t.title] = true; return true; });
     var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.action !== 'to-savings' && l.action !== 'joint' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
 
-    var out = cur.total + cur.fixed + cur.joint, inn = cur.indy + cur.incomeTotal, rest = inn - out;
+    var out = cur.total + cur.fixed + cur.joint, inn = cur.indy + cur.salary + cur.incomeTotal, rest = inn - out;
     var flowMax = Math.max(out, inn, 1);
     var pct = function (v, of) { return Math.max(0, Math.min(100, v / of * 100)); };
     var catRow = function (x) {
@@ -406,7 +411,7 @@
           '<div class="bk-flow-row out"><span>Sorti</span><i><b style="width:' + pct(out, flowMax) + '%"></b></i><strong>' + money0(out) + '</strong></div>' +
           '<div class="bk-rest ' + (rest >= 0 ? 'pos' : 'neg') + '"><span>Solde du mois</span><b>' + (rest >= 0 ? '+ ' : '− ') + money0(Math.abs(rest)) + '</b></div>' +
           (plan.savings ? '<div class="bk-save' + (saved >= plan.savings ? ' ok' : '') + '"><span>Épargne du mois</span><b>' + (saved < 0 ? '− ' : '') + money0(Math.abs(saved)) + ' <small>/ ' + money0(plan.savings) + '</small></b></div>' : '') +
-          '<small>' + [cur.indy ? 'Indy ' + money0(cur.indy) : '', cur.incomeTotal ? 'autres rentrées ' + money0(cur.incomeTotal) : ''].filter(Boolean).join(' + ') + (notes.length ? ' · ' + notes.join(' · ') : '') + '</small>' +
+          '<small>' + [cur.indy ? 'Indy ' + money0(cur.indy) : '', cur.salary ? 'salaires ' + money0(cur.salary) : '', cur.incomeTotal ? 'autres rentrées ' + money0(cur.incomeTotal) : ''].filter(Boolean).join(' + ') + (notes.length ? ' · ' + notes.join(' · ') : '') + '</small>' +
         '</div>' +
         tiles +
       '</div>' +
