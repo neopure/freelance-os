@@ -43,6 +43,9 @@
         /* Charge fixe au centime près, et une seule possible ce mois-là : reconnue d'office. */
         var hits = C.fixedMatches(state, line).filter(function (f) { return !used[line.month + f.id]; });
         if (hits.length === 1) { line.action = 'fixed'; line.fixedId = hits[0].id; line.origin = 'fixed'; }
+        /* Argent reçu (virement de salaire, virement d'un proche…) : tes recettes, tu les saisis toi-même.
+           Seul un remboursement de paiement par carte reste à classer, pour être déduit de la dépense. */
+        else if (line.amount > 0 && !/^CB\b/.test(line.key)) { line.action = 'ignore'; line.origin = 'income'; line.retain = false; }
       }
       if (line.action === 'fixed') used[line.month + line.fixedId] = true;
       if (!line.category) line.category = guessCategory(line.key);
@@ -65,6 +68,7 @@
     var badge = l.done ? '<span class="bk-badge done">Déjà importée</span>'
       : l.origin === 'rule' ? '<span class="bk-badge rule">Règle</span>'
       : l.origin === 'fixed' ? '<span class="bk-badge fixed">Charge fixe reconnue</span>'
+      : l.origin === 'income' ? '<span class="bk-badge income">Entrée · non comptée</span>'
       : !l.action ? '<span class="bk-badge todo">À classer</span>' : '';
     var hint = !l.action && l.near && l.near.length ? '<small class="bk-hint">Proche de : ' + l.near.map(function (f) { return esc(f.label) + ' (' + money(C.monthlyAmount(f)) + ')'; }).join(', ') + '</small>' : '';
     var controls = '';
@@ -86,9 +90,11 @@
     var todo = lines.filter(function (l) { return !lineReady(l); }).length;
     var rules = lines.filter(function (l) { return !l.done && l.origin === 'rule'; }).length;
     var fixed = lines.filter(function (l) { return !l.done && l.origin === 'fixed'; }).length;
+    var income = lines.filter(function (l) { return !l.done && l.origin === 'income'; }).length;
     var done = lines.filter(function (l) { return l.done; }).length;
     return '<span class="chip">' + lines.length + ' lignes</span>' + (rules ? '<span class="chip">' + rules + ' par tes règles</span>' : '') +
       (fixed ? '<span class="chip">' + fixed + ' charge' + (fixed > 1 ? 's' : '') + ' fixe' + (fixed > 1 ? 's' : '') + ' reconnue' + (fixed > 1 ? 's' : '') + '</span>' : '') +
+      (income ? '<span class="chip">' + income + ' entrée' + (income > 1 ? 's' : '') + ' non comptée' + (income > 1 ? 's' : '') + '</span>' : '') +
       (done ? '<span class="chip">' + done + ' déjà importée' + (done > 1 ? 's' : '') + '</span>' : '') +
       '<span class="chip ' + (todo ? 'warn' : 'ok') + '">' + (todo ? todo + ' à classer' : 'Tout est classé') + '</span>';
   }
@@ -101,7 +107,7 @@
     var balance = parsed.balanceOk
       ? '<div class="bk-check ok">Solde vérifié : ' + money(parsed.open.balance) + ' au ' + shortDate(parsed.open.date) + ' → ' + money(parsed.close.balance) + ' au ' + shortDate(parsed.close.date) + '</div>'
       : '<div class="bk-check bad">' + (parsed.diff === null ? 'Soldes de début et de fin introuvables dans le fichier' : 'Le solde ne tombe pas juste (écart de ' + money(parsed.diff) + ')') + ' : import impossible. Vérifie que le fichier est complet.</div>';
-    var body = '<p class="import-note">' + esc(fileName || 'Relevé') + ' · tes recettes ne sont pas touchées : seules les dépenses et débits sont ajoutés au mois.</p>' + balance +
+    var body = '<p class="import-note">' + esc(fileName || 'Relevé') + ' · l’argent reçu n’est pas compté (tu saisis toi-même tes recettes Indy) ; seules les dépenses et débits sont ajoutés au mois.</p>' + balance +
       '<div class="chips bk-sum" data-bk-sum></div><label class="bk-filter"><input type="checkbox" data-bk-filter> Afficher seulement les lignes à classer</label><div class="bk-list" data-bk-list></div>';
     openSheet('Importer un relevé', body, '<span class="preview" data-bk-left></span><button type="button" class="btn quiet" data-close>Annuler</button><button class="btn" type="submit" data-bk-go>Importer</button>', function (form, modal) {
       modal.classList.add('wide');

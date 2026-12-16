@@ -733,3 +733,4 @@ body.apercu .pop-months button.on,body.apercu .pop-days button.on{background:var
 .bk-bars{margin-top:14px}.bk-report em{font-style:normal;font-size:11px;font-weight:750;color:var(--muted);margin-left:4px}.bk-report em.up{color:#b33268}.bk-report em.down{color:#117f80}
 .bk-tips,.bk-top{margin-top:16px}.bk-tips h4,.bk-top h4{margin:0 0 8px;font-size:var(--fs-s)}.bk-tips ul{margin:0;padding-left:18px;display:grid;gap:4px;font-size:var(--fs-s)}
 .bk-top div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line);font-size:var(--fs-s)}.bk-top span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bk-badge.income{background:#e7fbf8;color:#117f80}
