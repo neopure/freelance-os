@@ -501,7 +501,7 @@
     overlay.innerHTML = '<section class="fos-panel" role="dialog" aria-modal="true"><h2>' + esc(s.name || 'Mon compte') + '</h2><p>' + esc(s.email) + '</p>' +
       '<div data-fos-sync class="fos-sync"></div><div class="fos-panel-actions">' +
       '<button class="primary" data-act="sync">Synchroniser maintenant</button><button data-act="export">Exporter mes données</button>' +
-      '<button data-act="activities">Mes activités</button><button data-act="setup">Réglages de départ</button>' + (window.FreelanceOS ? '<button data-act="demo">' + (window.FreelanceOS.isDemo() ? 'Quitter le mode démo' : 'Mode démo') + '</button>' : '') + '<button data-act="import">Importer un fichier</button><button data-act="backups">Versions précédentes</button><button class="quiet" data-act="logout">Se déconnecter</button></div>' +
+      '<button data-act="activities">Mes activités</button><button data-act="setup">Réglages de départ</button>' + (window.FreelanceOS ? '<button data-act="demo">' + (window.FreelanceOS.isDemo() ? 'Quitter le mode démo' : 'Mode démo') + '</button>' : '') + '<button data-act="bank">Importer un relevé bancaire (CSV)</button><button data-act="import">Importer un fichier</button><button data-act="backups">Versions précédentes</button><button class="quiet" data-act="logout">Se déconnecter</button></div>' +
       '<input type="file" accept="application/json,.json" hidden></section>';
     document.body.appendChild(overlay);
     paintStatus();
@@ -519,6 +519,7 @@
     overlay.querySelector('[data-act="export"]').onclick = exportFile;
     overlay.querySelector('[data-act="import"]').onclick = function () { input.click(); };
     overlay.querySelector('[data-act="logout"]').onclick = signOut;
+    overlay.querySelector('[data-act="bank"]').onclick = function () { overlay.remove(); if (window.FOSBank) window.FOSBank.pick(); };
     overlay.querySelector('[data-act="backups"]').onclick = function () { overlay.remove(); openBackups(); };
   }
   function money(v) { return Math.round(v).toLocaleString('fr-FR') + ' €'; }

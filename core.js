@@ -84,6 +84,11 @@
     var seen = {};
     s.months = s.months.slice().reverse().filter(function (m) { if (seen[m.id]) return false; seen[m.id] = true; return true; }).reverse();
     sortMonths(s);
+    /* Relevé bancaire : règles retenues (libellé → classement) et lignes déjà importées. */
+    s.bankRules = (Array.isArray(s.bankRules) ? s.bankRules : []).filter(function (r) { return r && r.key && BANK_ACTIONS[r.action]; }).map(function (r) {
+      return { key: bankKey(r.key), amount: r.amount == null || r.amount === '' ? null : Math.abs(num(r.amount)), lastAmount: r.lastAmount == null ? null : num(r.lastAmount), action: r.action, label: String(r.label || ''), category: String(r.category || ''), fixedId: r.fixedId ? String(r.fixedId) : '', note: String(r.note || '') };
+    });
+    s.bankSeen = Array.isArray(s.bankSeen) ? s.bankSeen.filter(function (x) { return typeof x === 'string'; }) : [];
     if (!Array.isArray(s.shortcuts) || s.shortcuts.length !== 3) s.shortcuts = DEFAULT_SHORTCUTS.map(function (x) { return Object.assign({}, x); });
     if (s.bricks && typeof s.bricks === 'object') {
       s.bricks.projects = Array.isArray(s.bricks.projects) ? s.bricks.projects : [];
@@ -168,6 +173,126 @@
       return { activity: a, total: sum(months, function (m) { return num(m.split && m.split[a.id]); }) };
     });
   }
+  /* ---------- Relevé bancaire (CSV LCL) ---------- */
+  var BANK_ACTIONS = {
+    perso: 'Dépense perso', pro: 'Dépense pro', 'debit-perso': 'Débit perso', 'debit-pro': 'Débit pro',
+    fixed: 'Charge fixe déjà comptée', ignore: 'Ne pas compter', 'refund-perso': 'Remboursement perso', 'refund-pro': 'Remboursement pro'
+  };
+  /* Libellé ramené à sa partie stable : sans accents, dates, références numériques ni espaces doubles. */
+  function bankKey(label) {
+    return String(label || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+      .replace(/\b\d{2}\/\d{2}(\/\d{2,4})?\b/g, ' ').replace(/\b\d{4,}\b/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function bankAmount(text) { var v = Number(String(text || '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(v) ? v : NaN; }
+  /* Lit l'export CSV du compte : soldes de début et de fin, mouvements, contrôle du solde au centime. */
+  function parseBankCsv(text) {
+    var rows = String(text || '').replace(/^\ufeff/, '').split(/\r?\n/).filter(function (l) { return l.trim(); }).map(function (l) { return l.split(';'); });
+    var balances = [], lines = [], seen = {}, errors = [];
+    rows.forEach(function (c, i) {
+      var d = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((c[0] || '').trim());
+      if (!d) { errors.push('Ligne ' + (i + 1) + ' : date illisible'); return; }
+      var date = d[3] + '-' + d[2] + '-' + d[1], amount = bankAmount(c[1]);
+      if (!Number.isFinite(amount)) { errors.push('Ligne ' + (i + 1) + ' : montant illisible'); return; }
+      var label = String(c[4] || c[5] || '').trim();
+      if (!label && (c[3] || '').trim()) { balances.push({ date: date, balance: amount }); return; }
+      if (!label) label = String(c[2] || 'Opération').trim();
+      var base = date + '|' + amount.toFixed(2) + '|' + bankKey(label);
+      seen[base] = (seen[base] || 0) + 1;
+      lines.push({ id: base + '#' + seen[base], date: date, month: date.slice(0, 7), amount: amount, type: String(c[2] || '').trim(), label: label.replace(/\s+/g, ' '), key: bankKey(label) });
+    });
+    var open = balances.length >= 2 ? balances[0] : null, close = balances.length >= 2 ? balances[balances.length - 1] : null;
+    var total = Math.round(sum(lines, function (l) { return l.amount; }) * 100);
+    var diff = open && close ? (Math.round(close.balance * 100) - Math.round(open.balance * 100) - total) / 100 : null;
+    return { open: open, close: close, lines: lines, errors: errors, balanceOk: diff === 0, diff: diff };
+  }
+  /* Règle applicable à une ligne : la plus précise (montant exact, puis libellé le plus long).
+     Deux règles aussi précises mais contradictoires, ou une règle « à montant » qui ne correspond pas : rien, on demande. */
+  function matchBankRule(rules, line) {
+    var abs = Math.round(Math.abs(line.amount) * 100) / 100;
+    var hits = rules.filter(function (r) { return r.key && line.key.indexOf(r.key) !== -1; });
+    var exact = hits.filter(function (r) { return r.amount != null && Math.abs(r.amount - abs) < 0.005; });
+    var loose = hits.filter(function (r) { return r.amount == null; });
+    var pool = exact.length ? exact : loose;
+    if (!pool.length) return null;
+    var longest = Math.max.apply(null, pool.map(function (r) { return r.key.length; }));
+    pool = pool.filter(function (r) { return r.key.length === longest; });
+    var first = pool[0];
+    return pool.every(function (r) { return r.action === first.action && r.label === first.label && r.fixedId === first.fixedId && r.category === first.category; }) ? first : null;
+  }
+  /* Actions possibles selon le sens de la ligne. */
+  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'ignore'] : ['ignore', 'refund-perso', 'refund-pro']; }
+  /* Montants qu'une charge fixe peut réellement prélever : mensuelle = son montant ;
+     annuelle = en une fois ou par douzièmes ; « total à étaler » = une échéance. */
+  function fixedPayments(f) {
+    if (f.frequency === 'annual') return [num(f.amount), num(f.amount) / 12];
+    if (f.frequency === 'total') return [num(f.amount) / periodMonths(f)];
+    return [num(f.amount)];
+  }
+  /* Charges fixes actives ce mois-là dont une échéance tombe pile sur le montant de la ligne (au centime). */
+  function fixedMatches(state, line) {
+    var abs = Math.abs(line.amount);
+    if (line.amount >= 0) return [];
+    return state.fixed.filter(function (f) {
+      return fixedActive(f, line.month) && fixedPayments(f).some(function (p) { return Math.abs(Math.round(p * 100) / 100 - abs) < 0.005; });
+    });
+  }
+  /* Charges fixes au montant proche (écart ≤ 10 %), proposées sans être choisies d'office. */
+  function fixedNear(state, line) {
+    var abs = Math.abs(line.amount);
+    if (line.amount >= 0) return [];
+    return state.fixed.filter(function (f) {
+      return fixedActive(f, line.month) && fixedPayments(f).some(function (p) { return p > 0 && Math.abs(p - abs) <= p * 0.1; });
+    });
+  }
+  /* Applique les lignes classées : un ajout par mois, jamais un remplacement. Tout ou rien. */
+  function applyBankImport(state, lines, source) {
+    var byMonth = {};
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      if (bankActionsFor(l).indexOf(l.action) === -1) return { error: 'Une ligne n’est pas classée : rien n’a été importé.' };
+      if (state.bankSeen.indexOf(l.id) !== -1) continue;
+      var g = byMonth[l.month] = byMonth[l.month] || { personal: 0, variable: 0, debits: [], lines: [] };
+      var a = Math.abs(l.amount);
+      if (l.action === 'perso') g.personal += a;
+      else if (l.action === 'pro') g.variable += a;
+      else if (l.action === 'refund-perso') g.personal -= a;
+      else if (l.action === 'refund-pro') g.variable -= a;
+      else if (l.action === 'fixed' && !state.fixed.some(function (f) { return f.id === l.fixedId; })) return { error: 'Une ligne est rattachée à une charge fixe qui n’existe plus : rien n’a été importé.' };
+      else if (l.action === 'debit-perso' || l.action === 'debit-pro') g.debits.push({ label: l.debitLabel || l.label, amount: a, scope: l.action === 'debit-pro' ? 'pro' : 'perso' });
+      g.lines.push({ date: l.date, label: l.label, amount: l.amount, action: l.action, category: l.category || '', fixedId: l.action === 'fixed' ? l.fixedId : undefined });
+    }
+    var months = Object.keys(byMonth).sort();
+    /* Vérification avant d'écrire quoi que ce soit. */
+    for (var j = 0; j < months.length; j++) {
+      var key = months[j], m0 = state.months.find(function (x) { return x.month === key; }), g0 = byMonth[key];
+      if ((m0 ? num(m0.personal) : 0) + g0.personal < -0.005 || (m0 ? num(m0.variable) : 0) + g0.variable < -0.005)
+        return { error: 'En ' + key + ', les remboursements dépassent les dépenses : rien n’a été importé.' };
+    }
+    months.forEach(function (key) {
+      var g = byMonth[key], m = state.months.find(function (x) { return x.month === key; });
+      if (!m) { m = normalize({ months: [emptyMonth(key)] }).months[0]; state.months.push(m); }
+      m.personal = Math.round((num(m.personal) + g.personal) * 100) / 100;
+      m.variable = Math.round((num(m.variable) + g.variable) * 100) / 100;
+      m.debits = (m.debits || []).concat(g.debits);
+      m.bankLines = (Array.isArray(m.bankLines) ? m.bankLines : []).concat(g.lines);
+      if (source) m.imports = (Array.isArray(m.imports) ? m.imports : []).concat([source]);
+    });
+    lines.forEach(function (l) { if (state.bankSeen.indexOf(l.id) === -1) state.bankSeen.push(l.id); });
+    sortMonths(state);
+    return { months: months, totals: byMonth };
+  }
+  /* Retient le choix fait sur une ligne. Si une règle du même libellé existe déjà avec un autre classement,
+     les deux deviennent des règles « à ce montant » pour ne jamais se contredire. */
+  function rememberBankRule(state, line) {
+    var key = line.key, abs = Math.round(Math.abs(line.amount) * 100) / 100, label = line.action.indexOf('debit') === 0 ? (line.debitLabel || line.label) : '';
+    var same = state.bankRules.filter(function (r) { return r.key === key; });
+    var conflict = same.some(function (r) { return r.amount == null && (r.action !== line.action || r.label !== label); });
+    if (conflict) state.bankRules.forEach(function (r) { if (r.key === key && r.amount == null && r.lastAmount != null) r.amount = r.lastAmount; });
+    state.bankRules = state.bankRules.filter(function (r) { return !(r.key === key && (r.amount == null || Math.abs(r.amount - abs) < 0.005)); });
+    var precise = conflict || same.some(function (r) { return r.amount != null; });
+    state.bankRules.push({ key: key, amount: precise ? abs : null, lastAmount: abs, action: line.action, label: label, category: line.action === 'fixed' || line.action === 'ignore' ? '' : String(line.category || ''), fixedId: line.action === 'fixed' ? line.fixedId : '', note: '' });
+  }
+
   /* Fichier « mois » préparé à partir d'un relevé bancaire : il ne fait qu'ajouter à un mois, jamais remplacer.
      Renvoie le contenu vérifié, ou une erreur en clair. */
   var PATCH_FIELDS = ['personal', 'variable', 'invest'];
@@ -424,7 +549,8 @@
     KINDS: KINDS, splitTotals: splitTotals, activityTotals: activityTotals,
     normalize: normalize, sortMonths: sortMonths, load: load, persist: persist,
     monthlyAmount: monthlyAmount, periodMonths: periodMonths, fixedActive: fixedActive, fixedTotal: fixedTotal, fixedYear: fixedYear, calc: calc, monthsOfYear: monthsOfYear, years: years,
-    yearSummary: yearSummary, lastYearRevenue: lastYearRevenue, parseAmount: parseAmount, checkMonthPatch: checkMonthPatch, applyMonthPatch: applyMonthPatch, threshold: threshold, urssafUpcoming: urssafUpcoming, vatSchedule: vatSchedule, forecast: forecast,
+    yearSummary: yearSummary, lastYearRevenue: lastYearRevenue, parseAmount: parseAmount, checkMonthPatch: checkMonthPatch, applyMonthPatch: applyMonthPatch,
+    BANK_ACTIONS: BANK_ACTIONS, bankKey: bankKey, parseBankCsv: parseBankCsv, matchBankRule: matchBankRule, bankActionsFor: bankActionsFor, fixedMatches: fixedMatches, fixedNear: fixedNear, applyBankImport: applyBankImport, rememberBankRule: rememberBankRule, threshold: threshold, urssafUpcoming: urssafUpcoming, vatSchedule: vatSchedule, forecast: forecast,
     bricksMetrics: bricksMetrics, bricksProjection: bricksProjection, parseBricksRows: parseBricksRows
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

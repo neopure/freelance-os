@@ -105,6 +105,7 @@
         '<div class="m-stats"><span><i>Charges</i><b>' + money0(t.proCost + t.personal) + '</b></span><span><i>URSSAF</i><b>' + money0(t.urssaf) + '</b></span><span><i>Total dépensé</i><b>' + money0(t.revenue - t.pocket) + '</b></span></div>' +
       '</section>' +
       '<div class="modules stagger">' + urssaf + tva + goalMod + '</div>' +
+      (window.FOSBank ? window.FOSBank.reportCard(m.month) : '') +
       '<div class="home-grid stagger">' + agenda + yearMod + '</div>' +
       activityCard(year) +
     '</div>';
@@ -212,4 +213,5 @@
   mountTopbar();
   document.body.classList.add('apercu');
   render();
+  document.documentElement.classList.remove('fos-booting');
 }());

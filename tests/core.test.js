@@ -171,3 +171,62 @@ test('Import d’un mois : montant invalide refusé en entier', () => {
   assert.ok(C.checkMonthPatch({ type: 'freelance-os-month', version: 1, id: 'x', month: '2026-11', debits: [{ label: 'a', amount: 'abc' }] }).error);
   assert.ok(C.checkMonthPatch({ type: 'autre' }).error);
 });
+
+const CSV = '﻿01/11/2026;100,00;;00000 TEST\n' +
+  '02/11/2026;-12,50;Carte;;CB  SUPER MARCHE 01/11/26;;0;Divers\n' +
+  '03/11/2026;-50;Prélèvement;;ECHEANCE PRET 031126;;;\n' +
+  '04/11/2026;200;Virement;;;VIR INST CLIENT;;\n' +
+  '05/11/2026;-123;Virement;;PRLV SEPA IMPOTS;;;\n' +
+  '26/11/2026;-420;Virement;;PRLV SEPA IMPOTS;;;\n' +
+  '30/11/2026;-305,50;;00000 TEST\n';
+
+test('Relevé : lecture et contrôle du solde', () => {
+  const p = C.parseBankCsv(CSV);
+  assert.equal(p.lines.length, 5);
+  assert.equal(p.balanceOk, true);
+  assert.equal(p.lines[0].key, 'CB SUPER MARCHE');
+  assert.equal(p.lines[2].label, 'VIR INST CLIENT');
+  assert.equal(C.parseBankCsv(CSV.replace('-12,50', '-12,40')).balanceOk, false);
+});
+
+test('Relevé : charges fixes reconnues au centime', () => {
+  const s = state({ fixed: [
+    { id: 'pret', label: 'Prêt', amount: 50, scope: 'perso' },
+    { id: 'ir', label: 'Impôt', amount: 1680, frequency: 'total', scope: 'perso', from: '2026-09', to: '2026-12' }
+  ] });
+  const p = C.parseBankCsv(CSV);
+  assert.deepEqual(C.fixedMatches(s, p.lines[1]).map(f => f.id), ['pret']);
+  assert.deepEqual(C.fixedMatches(s, p.lines[4]).map(f => f.id), ['ir']);
+  assert.deepEqual(C.fixedMatches(s, p.lines[3]), []);
+  assert.deepEqual(C.fixedMatches(s, p.lines[2]), []); /* une entrée n'est jamais une charge */
+});
+
+test('Relevé : règles retenues, même libellé à deux montants', () => {
+  const s = state({ fixed: [{ id: 'ir', label: 'Impôt', amount: 1680, frequency: 'total', scope: 'perso', from: '2026-09', to: '2026-12' }] });
+  const p = C.parseBankCsv(CSV);
+  C.rememberBankRule(s, Object.assign({}, p.lines[3], { action: 'debit-perso', debitLabel: 'Prélèvement à la source', category: 'Impôts & taxes' }));
+  C.rememberBankRule(s, Object.assign({}, p.lines[4], { action: 'fixed', fixedId: 'ir' }));
+  assert.equal(C.matchBankRule(s.bankRules, p.lines[3]).action, 'debit-perso');
+  assert.equal(C.matchBankRule(s.bankRules, p.lines[4]).action, 'fixed');
+  /* un montant inconnu sous ce libellé : on redemande */
+  assert.equal(C.matchBankRule(s.bankRules, Object.assign({}, p.lines[3], { amount: -99 })), null);
+});
+
+test('Relevé : import tout ou rien, sans doublon, recettes intactes', () => {
+  const s = state({ months: [month('2026-11', { bnc: 2000 })], fixed: [{ id: 'pret', label: 'Prêt', amount: 50, scope: 'perso' }] });
+  const lines = C.parseBankCsv(CSV).lines;
+  const choice = [{ action: 'perso', category: 'Courses' }, { action: 'fixed', fixedId: 'pret' }, { action: 'ignore' }, { action: 'debit-perso', debitLabel: 'Prélèvement à la source', category: 'Impôts & taxes' }, { action: 'ignore' }];
+  const classed = lines.map((l, i) => Object.assign({}, l, choice[i]));
+  assert.ok(C.applyBankImport(s, classed.map((l, i) => i === 0 ? Object.assign({}, l, { action: '' }) : l)).error);
+  assert.equal(s.months[0].personal, 0);
+  const r = C.applyBankImport(s, classed, 'releve:test');
+  assert.ok(!r.error);
+  const m = s.months[0];
+  assert.equal(m.bnc, 2000);
+  assert.equal(m.personal, 12.5);
+  assert.deepEqual(m.debits.map(d => d.amount), [123]);
+  assert.equal(m.bankLines.length, 5);
+  C.applyBankImport(s, classed, 'releve:test');
+  assert.equal(s.months[0].personal, 12.5);
+  assert.equal(s.months[0].bankLines.length, 5);
+});

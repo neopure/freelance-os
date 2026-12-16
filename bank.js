@@ -1,0 +1,223 @@
+/* Freelance OS · relevé bancaire : import du CSV ligne par ligne, et bilan mensuel des dépenses.
+   Rien n'est deviné en silence : chaque ligne est classée par une règle retenue, reconnue comme une
+   charge fixe au centime près, ou choisie à la main. L'import n'a lieu que si le solde tombe juste
+   et que toutes les lignes sont classées. */
+(function () {
+  'use strict';
+
+  var CATEGORIES = ['Courses', 'Restaurants & sorties', 'Shopping & vêtements', 'Beauté & soins', 'Cadeaux', 'Loisirs & voyages',
+    'Transport', 'Santé', 'Abonnements & téléphone', 'Maison', 'Banque & frais', 'Impôts & taxes', 'Activité pro', 'Autre'];
+  /* Première idée de catégorie d'après des enseignes courantes ; modifiable, et retenue ensuite par la règle. */
+  var GUESS = [
+    [/SUPER U|HYPER U|CARREFOUR|LIDL|AUCHAN|LECLERC|INTERMARCHE|MONOPRIX|FRANPRIX|CASINO|PICARD|BIOCOOP|GRAND FRAIS/, 'Courses'],
+    [/TACOS|MCDO|MC DONALD|BURGER|KFC|SUSHI|PIZZA|RESTAU|BRASSERIE|CAFE|BAR |UBER ?EATS|DELIVEROO/, 'Restaurants & sorties'],
+    [/AMAZON|VINTED|UNIQLO|ZARA|H&M|PRIMARK|DECATHLON|FNAC|IKEA|LEBONCOIN/, 'Shopping & vêtements'],
+    [/RITUALS|SEPHORA|NOCIBE|BARBE|COIFF/, 'Beauté & soins'],
+    [/TAM |SNCF|RATP|AUTOROUTE|PARK|TOTAL|ESSO|SHELL|UBER(?! ?EATS)|BLABLA|PEAGE/, 'Transport'],
+    [/PHARMA|MUTUELLE|SANTE|MEDECIN|DOCTOLIB/, 'Santé'],
+    [/BOUYGUES|ORANGE|SFR|FREE MOBILE|NETFLIX|SPOTIFY|DEEZER|APPLE\.COM|GOOGLE|ANTHROPIC|OPENAI|ADOBE|CANAL/, 'Abonnements & téléphone'],
+    [/DIRECTION GENERALE|DGFIP|IMPOT|TRESOR PUBLIC/, 'Impôts & taxes'],
+    [/COTISATION|FORFAIT|FRAIS|AGIOS|COMMISSION/, 'Banque & frais'],
+    [/BOOKING|AIRBNB|ONEBOOKING|CINEMA|FNAC SPECTACLE|TICKET/, 'Loisirs & voyages']
+  ];
+  function guessCategory(key) { for (var i = 0; i < GUESS.length; i++) if (GUESS[i][0].test(key + ' ')) return GUESS[i][1]; return ''; }
+  var ACTION_NEEDS_CATEGORY = { perso: 1, pro: 1, 'debit-perso': 1, 'debit-pro': 1, 'refund-perso': 1, 'refund-pro': 1 };
+
+  function fixedLabel(id) { var f = state.fixed.find(function (x) { return x.id === id; }); return f ? f.label : ''; }
+  function shortDate(d) { return d.slice(8, 10) + '/' + d.slice(5, 7); }
+
+  /* ---------- Classement automatique ---------- */
+  function classify(parsed) {
+    var used = {};
+    return parsed.lines.map(function (l) {
+      /* Virements émis (vers un autre compte, un proche…) : à redemander chaque mois, donc pas retenus par défaut. */
+      var transfer = l.amount < 0 && /^VIR(EMENT)?\b/.test(l.key) && !/PERMANENT/.test(l.key);
+      var line = Object.assign({}, l, { action: '', category: '', fixedId: '', debitLabel: '', origin: '', retain: !transfer, done: state.bankSeen.indexOf(l.id) !== -1 });
+      if (line.done) return line;
+      var rule = C.matchBankRule(state.bankRules, line);
+      if (rule && rule.action === 'fixed' && !fixedLabel(rule.fixedId)) rule = null;
+      if (rule) {
+        line.action = rule.action; line.category = rule.category || '';
+        line.fixedId = rule.fixedId || ''; line.debitLabel = rule.label || ''; line.origin = 'rule';
+      } else {
+        /* Charge fixe au centime près, et une seule possible ce mois-là : reconnue d'office. */
+        var hits = C.fixedMatches(state, line).filter(function (f) { return !used[line.month + f.id]; });
+        if (hits.length === 1) { line.action = 'fixed'; line.fixedId = hits[0].id; line.origin = 'fixed'; }
+      }
+      if (line.action === 'fixed') used[line.month + line.fixedId] = true;
+      if (!line.category) line.category = guessCategory(line.key);
+      line.near = line.action ? [] : C.fixedNear(state, line);
+      return line;
+    });
+  }
+  function lineReady(l) {
+    if (l.done) return true;
+    if (!l.action) return false;
+    if (l.action === 'fixed') return !!fixedLabel(l.fixedId);
+    if (ACTION_NEEDS_CATEGORY[l.action] && !l.category) return false;
+    if (l.action.indexOf('debit') === 0 && !String(l.debitLabel || l.label).trim()) return false;
+    return true;
+  }
+
+  /* ---------- Écran d'import ---------- */
+  function rowHtml(l, i) {
+    var opt = function (v, label, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; };
+    var badge = l.done ? '<span class="bk-badge done">Déjà importée</span>'
+      : l.origin === 'rule' ? '<span class="bk-badge rule">Règle</span>'
+      : l.origin === 'fixed' ? '<span class="bk-badge fixed">Charge fixe reconnue</span>'
+      : !l.action ? '<span class="bk-badge todo">À classer</span>' : '';
+    var hint = !l.action && l.near && l.near.length ? '<small class="bk-hint">Proche de : ' + l.near.map(function (f) { return esc(f.label) + ' (' + money(C.monthlyAmount(f)) + ')'; }).join(', ') + '</small>' : '';
+    var controls = '';
+    if (!l.done) {
+      controls = '<select data-bk="action" aria-label="Classement">' + opt('', 'Choisir…', l.action) + C.bankActionsFor(l).map(function (a) { return opt(a, C.BANK_ACTIONS[a], l.action); }).join('') + '</select>';
+      if (l.action === 'fixed') {
+        var actives = state.fixed.filter(function (f) { return C.fixedActive(f, l.month); });
+        controls += '<select data-bk="fixedId" aria-label="Charge fixe">' + opt('', 'Quelle charge ?', l.fixedId) + actives.map(function (f) { return opt(f.id, f.label + ' · ' + money(C.monthlyAmount(f)), l.fixedId); }).join('') + '</select>';
+      }
+      if (ACTION_NEEDS_CATEGORY[l.action]) controls += '<select data-bk="category" aria-label="Catégorie">' + opt('', 'Catégorie…', l.category) + CATEGORIES.map(function (c) { return opt(c, c, l.category); }).join('') + '</select>';
+      if (l.action && l.action.indexOf('debit') === 0) controls += '<input type="text" data-bk="debitLabel" value="' + esc(l.debitLabel) + '" placeholder="Nom du débit (ex. ' + esc(l.label.slice(0, 24)) + ')">';
+      if (l.action) controls += '<label class="bk-retain"><input type="checkbox" data-bk="retain"' + (l.retain ? ' checked' : '') + '> Retenir pour les prochains relevés</label>';
+    }
+    return '<div class="bk-row' + (l.done ? ' is-done' : !lineReady(l) ? ' is-todo' : '') + '" data-i="' + i + '">' +
+      '<div class="bk-main"><span class="bk-date">' + shortDate(l.date) + '</span><span class="bk-label">' + esc(l.label) + badge + hint + '</span><b class="bk-amt ' + (l.amount < 0 ? 'neg' : 'pos') + '">' + money(l.amount) + '</b></div>' +
+      (controls ? '<div class="bk-controls">' + controls + '</div>' : '') + '</div>';
+  }
+  function summary(lines) {
+    var todo = lines.filter(function (l) { return !lineReady(l); }).length;
+    var rules = lines.filter(function (l) { return !l.done && l.origin === 'rule'; }).length;
+    var fixed = lines.filter(function (l) { return !l.done && l.origin === 'fixed'; }).length;
+    var done = lines.filter(function (l) { return l.done; }).length;
+    return '<span class="chip">' + lines.length + ' lignes</span>' + (rules ? '<span class="chip">' + rules + ' par tes règles</span>' : '') +
+      (fixed ? '<span class="chip">' + fixed + ' charge' + (fixed > 1 ? 's' : '') + ' fixe' + (fixed > 1 ? 's' : '') + ' reconnue' + (fixed > 1 ? 's' : '') + '</span>' : '') +
+      (done ? '<span class="chip">' + done + ' déjà importée' + (done > 1 ? 's' : '') + '</span>' : '') +
+      '<span class="chip ' + (todo ? 'warn' : 'ok') + '">' + (todo ? todo + ' à classer' : 'Tout est classé') + '</span>';
+  }
+
+  function openImport(text, fileName) {
+    var parsed = C.parseBankCsv(text);
+    if (parsed.errors.length || !parsed.lines.length) { toast(parsed.errors[0] || 'Aucun mouvement trouvé dans ce fichier.'); return; }
+    var lines = classify(parsed);
+    var onlyTodo = false;
+    var balance = parsed.balanceOk
+      ? '<div class="bk-check ok">Solde vérifié : ' + money(parsed.open.balance) + ' au ' + shortDate(parsed.open.date) + ' → ' + money(parsed.close.balance) + ' au ' + shortDate(parsed.close.date) + '</div>'
+      : '<div class="bk-check bad">' + (parsed.diff === null ? 'Soldes de début et de fin introuvables dans le fichier' : 'Le solde ne tombe pas juste (écart de ' + money(parsed.diff) + ')') + ' : import impossible. Vérifie que le fichier est complet.</div>';
+    var body = '<p class="import-note">' + esc(fileName || 'Relevé') + ' · tes recettes ne sont pas touchées : seules les dépenses et débits sont ajoutés au mois.</p>' + balance +
+      '<div class="chips bk-sum" data-bk-sum></div><label class="bk-filter"><input type="checkbox" data-bk-filter> Afficher seulement les lignes à classer</label><div class="bk-list" data-bk-list></div>';
+    openSheet('Importer un relevé', body, '<span class="preview" data-bk-left></span><button type="button" class="btn quiet" data-close>Annuler</button><button class="btn" type="submit" data-bk-go>Importer</button>', function (form, modal) {
+      modal.classList.add('wide');
+      var list = q('[data-bk-list]', form);
+      var paint = function () {
+        list.innerHTML = lines.map(function (l, i) { return onlyTodo && lineReady(l) ? '' : rowHtml(l, i); }).join('') || '<p class="note">Toutes les lignes sont classées.</p>';
+        refresh();
+      };
+      var refresh = function () {
+        q('[data-bk-sum]', form).innerHTML = summary(lines);
+        var todo = lines.filter(function (l) { return !lineReady(l); }).length;
+        var go = q('[data-bk-go]', form);
+        go.disabled = !parsed.balanceOk || todo > 0;
+        q('[data-bk-left]', form).textContent = !parsed.balanceOk ? 'Solde incorrect' : todo ? todo + ' ligne' + (todo > 1 ? 's' : '') + ' à classer' : 'Prêt à importer';
+      };
+      var update = function (el) {
+        var row = el.closest('[data-i]'), l = lines[Number(row.dataset.i)], k = el.dataset.bk;
+        if (k === 'retain') l.retain = el.checked;
+        else { l[k] = el.value; if (k === 'action') { l.origin = ''; if (l.action === 'fixed' && !l.fixedId && l.near && l.near.length === 1) l.fixedId = l.near[0].id; } }
+        if (k === 'action' || k === 'fixedId') { row.outerHTML = rowHtml(l, Number(row.dataset.i)); }
+        else row.classList.toggle('is-todo', !lineReady(l));
+        refresh();
+      };
+      form.addEventListener('change', function (e) {
+        if (e.target.matches('[data-bk-filter]')) { onlyTodo = e.target.checked; paint(); return; }
+        if (e.target.dataset.bk) update(e.target);
+      });
+      form.addEventListener('input', function (e) { if (e.target.dataset.bk === 'debitLabel') update(e.target); });
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (!parsed.balanceOk) return;
+        if (lines.some(function (l) { return !lineReady(l); })) { toast('Il reste des lignes à classer.'); return; }
+        var todo = lines.filter(function (l) { return !l.done; });
+        var r = C.applyBankImport(state, todo, 'releve:' + parsed.open.date + '/' + parsed.close.date);
+        if (r.error) { toast(r.error); return; }
+        todo.forEach(function (l) { if (l.retain) C.rememberBankRule(state, l); });
+        save(); closeSheet();
+        if (r.months.length) { state.dashboardMonth = r.months[r.months.length - 1]; ui.view = 'dashboard'; }
+        ui.animate = true; render();
+        toast(r.months.length ? 'Relevé importé : ' + r.months.map(monthName).join(', ') : 'Rien de nouveau dans ce relevé');
+      });
+      paint();
+    });
+  }
+  function pick() {
+    var input = document.createElement('input');
+    input.type = 'file'; input.accept = '.csv,text/csv';
+    input.onchange = function () {
+      var file = input.files[0]; if (!file) return;
+      file.arrayBuffer().then(function (buf) {
+        var text;
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (_) { text = new TextDecoder('windows-1252').decode(buf); }
+        openImport(text, file.name);
+      });
+    };
+    input.click();
+  }
+
+  /* ---------- Bilan mensuel ---------- */
+  /* Dépenses d'un mois d'après les lignes du relevé : remboursements déduits, charges fixes à part. */
+  function monthSpending(m) {
+    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {};
+    lines.forEach(function (l) {
+      var a = Math.abs(l.amount);
+      if (l.action === 'fixed') { fixed += a; return; }
+      if (l.action === 'ignore') return;
+      var sign = l.action.indexOf('refund') === 0 ? -1 : 1, c = l.category || 'Autre';
+      cats[c] = (cats[c] || 0) + sign * a;
+      if (sign > 0) { var key = C.bankKey(l.label).replace(/^(CB|PRLV SEPA|VIR INST|VIR SEPA|VIREMENT) /, ''); merchants[key] = merchants[key] || { label: key, total: 0, count: 0 }; merchants[key].total += a; merchants[key].count++; }
+    });
+    var total = Object.keys(cats).reduce(function (s, k) { return s + cats[k]; }, 0);
+    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length };
+  }
+  function reportCard(monthKey) {
+    var m = state.months.find(function (x) { return x.month === monthKey; });
+    if (!m || !(m.bankLines || []).length) {
+      return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent</h3></div><p class="note">Importe le relevé de ' + esc(monthOnly(monthKey)) + ' pour voir tes dépenses par catégorie.</p>' +
+        '<button type="button" class="btn quiet" data-bank-import data-demo-lock>' + icon('plus') + 'Importer un relevé (CSV)</button></section>';
+    }
+    var cur = monthSpending(m);
+    var prev = state.months.filter(function (x) { return x.month < monthKey && (x.bankLines || []).length; }).slice(0, 3).map(monthSpending);
+    var avg = function (c) { return prev.length ? prev.reduce(function (s, p) { return s + (p.cats[c] || 0); }, 0) / prev.length : null; };
+    var avgTotal = prev.length ? prev.reduce(function (s, p) { return s + p.total; }, 0) / prev.length : null;
+    var list = Object.keys(cur.cats).map(function (c) { return { label: c, value: cur.cats[c], avg: avg(c) }; }).filter(function (x) { return Math.abs(x.value) >= 0.005; }).sort(function (a, b) { return b.value - a.value; });
+    var max = Math.max.apply(null, list.map(function (x) { return x.value; }).concat([1]));
+    var delta = function (v, a) {
+      if (a === null) return '';
+      if (!a) return v > 0 ? '<em class="up">nouveau</em>' : '';
+      var p = (v / a - 1) * 100;
+      return Math.abs(p) < 5 ? '<em>stable</em>' : '<em class="' + (p > 0 ? 'up' : 'down') + '">' + (p > 0 ? '+' : '') + Math.round(p) + ' %</em>';
+    };
+    /* Pistes d'effort : catégories en nette hausse, achats répétés chez le même commerçant, petites dépenses qui s'additionnent. */
+    var tips = [];
+    list.forEach(function (x) { if (x.avg !== null && x.value - x.avg >= 20 && x.value > x.avg * 1.2) tips.push('<b>' + esc(x.label) + '</b> : ' + money0(x.value) + ', soit ' + money0(x.value - x.avg) + ' de plus que ta moyenne (' + money0(x.avg) + ').'); });
+    Object.keys(cur.merchants).map(function (k) { return cur.merchants[k]; }).filter(function (x) { return x.count >= 2 && x.total >= 30; }).sort(function (a, b) { return b.total - a.total; }).slice(0, 2)
+      .forEach(function (x) { tips.push('<b>' + esc(x.label) + '</b> : ' + x.count + ' fois ce mois-ci, ' + money0(x.total) + ' au total.'); });
+    var small = (m.bankLines || []).filter(function (l) { return (l.action === 'perso' || l.action === 'debit-perso') && Math.abs(l.amount) < 20; });
+    var smallTotal = small.reduce(function (s, l) { return s + Math.abs(l.amount); }, 0);
+    if (small.length >= 5) tips.push('<b>Petites dépenses</b> (moins de 20 €) : ' + small.length + ' achats pour ' + money0(smallTotal) + '.');
+    if (list[0] && list[0].label !== 'Autre' && list[0].value > cur.total * 0.3) tips.push('<b>' + esc(list[0].label) + '</b> pèse ' + Math.round(list[0].value / cur.total * 100) + ' % de tes dépenses courantes.');
+    var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
+    return '<section class="card bk-report"><div class="card-head"><h3>Où va ton argent · ' + esc(monthOnly(monthKey)) + '</h3><button type="button" class="link" data-bank-import data-demo-lock>Importer un relevé</button></div>' +
+      '<div class="year-figs"><div><span class="label">Dépenses courantes</span><b>' + money0(cur.total) + '</b>' + (avgTotal !== null ? '<small>' + delta(cur.total, avgTotal) + ' vs moyenne</small>' : '') + '</div>' +
+      '<div><span class="label">Charges fixes prélevées</span><b>' + money0(cur.fixed) + '</b></div><div><span class="label">Total sorti</span><b>' + money0(cur.total + cur.fixed) + '</b></div></div>' +
+      '<div class="hbars bk-bars">' + list.map(function (x) {
+        return '<div class="hbar"><span>' + esc(x.label) + '</span><i><b data-w="' + Math.max(3, x.value / max * 100) + '"></b></i><strong>' + money0(x.value) + ' ' + delta(x.value, x.avg) + '</strong></div>';
+      }).join('') + '</div>' +
+      (prev.length ? '' : '<p class="note">La comparaison avec ta moyenne apparaîtra dès le prochain relevé importé.</p>') +
+      (tips.length ? '<div class="bk-tips"><h4>Où faire des efforts</h4><ul>' + tips.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ul></div>' : '') +
+      (top.length ? '<div class="bk-top"><h4>Plus grosses dépenses</h4>' + top.map(function (l) { return '<div><span>' + shortDate(l.date) + ' · ' + esc(l.label) + '</span><b>' + money(Math.abs(l.amount)) + '</b></div>'; }).join('') + '</div>' : '') +
+      '</section>';
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-bank-import]')) { e.preventDefault(); if (state.demoMode) { toast('Indisponible en mode démo'); return; } pick(); }
+  });
+
+  window.FOSBank = { pick: pick, open: openImport, reportCard: reportCard, monthSpending: monthSpending, CATEGORIES: CATEGORIES };
+}());

@@ -13,8 +13,11 @@
 <link rel="icon" type="image/png" sizes="512x512" href="app-icon-logo-512.png?v=3">
 <link rel="manifest" href="manifest.webmanifest?v=3">
 <title>Freelance OS</title>
-<link rel="stylesheet" href="app.css?v=c5ac36e3">
-<script src="account.js?v=4b02280a"></script>
+<script>/* Le nouveau design s'applique après le chargement des scripts : on cache la page d'ici là pour ne pas voir l'ancienne. */
+if (!/[?&]classique\b/.test(location.search)) { document.documentElement.classList.add('fos-booting'); setTimeout(function () { document.documentElement.classList.remove('fos-booting'); }, 4000); }</script>
+<style>html.fos-booting .shell,html.fos-booting .tabbar{visibility:hidden}</style>
+<link rel="stylesheet" href="app.css?v=0dc12c9b">
+<script src="account.js?v=43e2bfb8"></script>
 </head>
 <body>
 <div class="shell">
@@ -39,12 +42,13 @@
   </main>
 </div>
 <nav class="tabbar" id="tabbar"></nav>
-<script src="core.js?v=5667608d"></script>
+<script src="core.js?v=64e6cdae"></script>
 <script src="ui.js?v=cf0e5b57"></script>
 <script src="agenda.js?v=63e7e1bb"></script>
 <script src="app.js?v=cfd6d13c"></script>
+<script src="bank.js?v=19abdf52"></script>
 <script src="onboarding.js?v=73f437a6"></script>
-<script src="preview.js?v=06e2159e"></script>
+<script src="preview.js?v=ce2aa96f"></script>
 <script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});</script>
 </body>
 </html>

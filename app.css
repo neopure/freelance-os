@@ -713,3 +713,23 @@ body.apercu .pop-months button.on,body.apercu .pop-days button.on{background:var
 .acts-more{margin-top:10px}.acts-more summary{cursor:pointer;color:var(--purple-strong,#6a3fc8);font-size:var(--fs-s);font-weight:750;list-style:none}
 .acts-more summary::-webkit-details-marker{display:none}.acts-more summary span{color:var(--muted);font-weight:500}.acts-more[open] summary{margin-bottom:10px}
 .import-note{margin:0 0 12px;font-size:var(--fs-s);color:var(--muted)}
+/* Relevé bancaire : import et bilan */
+.modal.wide .sheet{width:min(860px,calc(100vw - 24px))}
+.bk-check{margin:0 0 10px;padding:10px 12px;border-radius:var(--r-sm);font-size:var(--fs-s);font-weight:700}.bk-check.ok{background:#e7fbf8;color:#117f80}.bk-check.bad{background:#fff0f4;color:#b33268}
+.bk-sum{margin-bottom:8px}.chips .chip.warn{background:#fff7e0;color:#8a6200}.chips .chip.ok{background:#e7fbf8;color:#117f80}
+.bk-filter{display:flex;gap:8px;align-items:center;margin:4px 0 10px;font-size:var(--fs-s);color:var(--muted)}
+.bk-list{display:grid;gap:6px}
+.bk-row{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff}.bk-row.is-todo{border-color:#e7b84b;background:#fffaf0}.bk-row.is-done{opacity:.5}
+.bk-main{display:grid;grid-template-columns:46px minmax(0,1fr) auto;gap:10px;align-items:baseline}.bk-date{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.bk-label{font-size:14px;font-weight:650;overflow-wrap:anywhere}.bk-amt{font-variant-numeric:tabular-nums;white-space:nowrap}.bk-amt.neg{color:#b33268}.bk-amt.pos{color:#117f80}
+.bk-badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:750;vertical-align:1px;background:var(--lav);color:var(--purple-strong)}
+.bk-badge.fixed{background:#e7f6fb;color:#11708a}.bk-badge.todo{background:#fff0d6;color:#8a6200}.bk-badge.done{background:#eee;color:#666}
+.bk-hint{display:block;margin-top:2px;font-size:12px;font-weight:500;color:#8a6200}
+.bk-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0 56px}
+.bk-controls select,.bk-controls input[type=text]{min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;font-size:14px;color:var(--text)}
+.bk-controls input[type=text]{flex:1 1 180px}.bk-retain{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted)}
+@media(max-width:560px){.bk-controls{margin-left:0}.bk-controls select{flex:1 1 100%}}
+.bk-report{margin-top:18px}.bk-report .year-figs small{display:block;margin-top:2px;font-size:12px;color:var(--muted)}
+.bk-bars{margin-top:14px}.bk-report em{font-style:normal;font-size:11px;font-weight:750;color:var(--muted);margin-left:4px}.bk-report em.up{color:#b33268}.bk-report em.down{color:#117f80}
+.bk-tips,.bk-top{margin-top:16px}.bk-tips h4,.bk-top h4{margin:0 0 8px;font-size:var(--fs-s)}.bk-tips ul{margin:0;padding-left:18px;display:grid;gap:4px;font-size:var(--fs-s)}
+.bk-top div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line);font-size:var(--fs-s)}.bk-top span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
