@@ -2,7 +2,7 @@
    Réseau d'abord (les mises à jour arrivent tout de suite), copie locale si pas de réseau.
    Seuls les fichiers de l'app sont concernés : Google, Drive et les CDN ne passent jamais par ici. */
 'use strict';
-var CACHE = 'freelance-os-v1';
+var CACHE = 'freelance-os-v2';
 
 /* À l'installation, on garde la page et tous les fichiers qu'elle annonce (scripts, styles, icônes). */
 self.addEventListener('install', function (event) {
@@ -26,7 +26,10 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('fetch', function (event) {
   var req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  event.respondWith(fetch(req).then(function (res) {
+  /* La page elle-même est toujours redemandée au serveur (sinon le navigateur la garde 10 min
+     et une mise à jour n'apparaît pas) ; les scripts, eux, changent de nom (?v=) à chaque version. */
+  var fresh = req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req);
+  event.respondWith(fresh.then(function (res) {
     if (res.ok && res.type === 'basic') {
       var copy = res.clone();
       caches.open(CACHE).then(function (c) { c.put(req, copy); });
