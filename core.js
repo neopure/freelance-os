@@ -60,7 +60,7 @@
     s.fixed = (Array.isArray(s.fixed) ? s.fixed : []).map(function (f) {
       /* Période facultative (mois de début et de fin inclus) : une taxe foncière qui change chaque année, un abonnement résilié… */
       var period = function (v) { return /^\d{4}-\d{2}$/.test(v || '') ? v : ''; };
-      return Object.assign({}, f, { id: f.id || uid(), label: f.label || 'Charge', amount: num(f.amount), category: f.category || 'Autre charge fixe', scope: f.scope || 'pro', frequency: f.frequency || 'monthly', from: period(f.from), to: period(f.to), paidFrom: ['bank', 'indy', 'other'].indexOf(f.paidFrom) !== -1 ? f.paidFrom : '' });
+      return Object.assign({}, f, { id: f.id || uid(), label: f.label || 'Charge', amount: num(f.amount), category: f.category || 'Autre charge fixe', scope: f.scope || 'pro', frequency: f.frequency || 'monthly', from: period(f.from), to: period(f.to), paidFrom: ['bank', 'indy', 'joint', 'other'].indexOf(f.paidFrom) !== -1 ? f.paidFrom : '' });
     });
     var months = Array.isArray(s.months) ? s.months : [];
     s.months = months.filter(function (m) { return m && /^\d{4}-\d{2}$/.test(m.month || m.id); }).map(function (m) {
@@ -158,7 +158,7 @@
   }
   /* Charges du mois réparties par compte payeur (montants ramenés au mois). */
   function fixedByPayer(state, key) {
-    var out = { bank: 0, indy: 0, other: 0, unknown: 0, list: [] };
+    var out = { bank: 0, indy: 0, joint: 0, other: 0, unknown: 0, list: [] };
     state.fixed.forEach(function (f) {
       if (!fixedActive(f, key)) return;
       var p = fixedPayer(state, f), a = monthlyAmount(f);
@@ -167,8 +167,10 @@
     });
     return out;
   }
+  /* Une charge payée par le compte commun n'est pas déduite : tes virements vers le compte commun la couvrent déjà. */
+  function fixedCounted(f) { return f.paidFrom !== 'joint'; }
   function fixedTotal(state, scope, key) {
-    return state.fixed.reduce(function (sum, f) { return (!scope || f.scope === scope) && fixedActive(f, key) ? sum + monthlyAmount(f) : sum; }, 0);
+    return state.fixed.reduce(function (sum, f) { return (!scope || f.scope === scope) && fixedCounted(f) && fixedActive(f, key) ? sum + monthlyAmount(f) : sum; }, 0);
   }
   /* Même calcul que l'app d'origine : cotisations arrondies à l'euro, ligne par ligne. */
   function calc(state, m) {
@@ -214,7 +216,7 @@
   /* ---------- Relevé bancaire (CSV LCL) ---------- */
   var BANK_ACTIONS = {
     perso: 'Dépense perso', pro: 'Dépense pro', 'debit-perso': 'Débit perso', 'debit-pro': 'Débit pro',
-    fixed: 'Charge fixe déjà comptée', ignore: 'Ne pas compter',
+    fixed: 'Charge fixe déjà comptée', ignore: 'Ne pas compter', joint: 'Virement compte commun (loyer, courses…)',
     income: 'Rentrée d’argent perso (vente, remboursement d’un proche…)', 'from-savings': 'Vient de mon épargne (non compté)', 'to-savings': 'Mis de côté sur mon épargne (non compté)', indy: 'Virement Indy (non compté)', 'refund-perso': 'Remboursement perso', 'refund-pro': 'Remboursement pro'
   };
   /* Libellé ramené à sa partie stable : sans accents, dates, références numériques ni espaces doubles. */
@@ -259,7 +261,7 @@
     return pool.every(function (r) { return r.action === first.action && r.label === first.label && r.fixedId === first.fixedId && r.category === first.category; }) ? first : null;
   }
   /* Actions possibles selon le sens de la ligne. */
-  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'to-savings', 'ignore'] : ['income', 'from-savings', 'indy', 'refund-perso', 'refund-pro', 'ignore']; }
+  function bankActionsFor(line) { return line.amount < 0 ? ['perso', 'joint', 'pro', 'debit-perso', 'debit-pro', 'fixed', 'to-savings', 'ignore'] : ['income', 'from-savings', 'indy', 'refund-perso', 'refund-pro', 'ignore']; }
   /* Montants qu'une charge fixe peut réellement prélever : mensuelle = son montant ;
      annuelle = en une fois ou par douzièmes ; « total à étaler » = une échéance. */
   function fixedPayments(f) {
@@ -272,7 +274,7 @@
     var abs = Math.abs(line.amount);
     if (line.amount >= 0) return [];
     return state.fixed.filter(function (f) {
-      return fixedActive(f, line.month) && fixedPayments(f).some(function (p) { return Math.abs(Math.round(p * 100) / 100 - abs) < 0.005; });
+      return fixedCounted(f) && fixedActive(f, line.month) && fixedPayments(f).some(function (p) { return Math.abs(Math.round(p * 100) / 100 - abs) < 0.005; });
     });
   }
   /* Charges fixes au montant proche (écart ≤ 10 %), proposées sans être choisies d'office. */
@@ -280,7 +282,7 @@
     var abs = Math.abs(line.amount);
     if (line.amount >= 0) return [];
     return state.fixed.filter(function (f) {
-      return fixedActive(f, line.month) && fixedPayments(f).some(function (p) { return p > 0 && Math.abs(p - abs) <= p * 0.1; });
+      return fixedCounted(f) && fixedActive(f, line.month) && fixedPayments(f).some(function (p) { return p > 0 && Math.abs(p - abs) <= p * 0.1; });
     });
   }
   /* Applique les lignes classées : un ajout par mois, jamais un remplacement. Tout ou rien. */
@@ -292,7 +294,8 @@
       if (state.bankSeen.indexOf(l.id) !== -1) continue;
       var g = byMonth[l.month] = byMonth[l.month] || { personal: 0, variable: 0, extra: 0, debits: [], lines: [] };
       var a = Math.abs(l.amount);
-      if (l.action === 'perso') g.personal += a;
+      /* Virement vers le compte commun (loyer, courses du foyer) : ta part des dépenses communes, déduite comme une dépense perso. */
+      if (l.action === 'perso' || l.action === 'joint') g.personal += a;
       else if (l.action === 'pro') g.variable += a;
       else if (l.action === 'refund-perso') g.personal -= a;
       else if (l.action === 'refund-pro') g.variable -= a;
@@ -650,7 +653,7 @@
   }
 
   var api = {
-    fixedPayer: fixedPayer, fixedByPayer: fixedByPayer, goalFor: goalFor, planFor: planFor, monthWeights: monthWeights, monthGoal: monthGoal, seasonWeights: seasonWeights, revenueForPay: revenueForPay, yearReview: yearReview,
+    fixedPayer: fixedPayer, fixedCounted: fixedCounted, fixedByPayer: fixedByPayer, goalFor: goalFor, planFor: planFor, monthWeights: monthWeights, monthGoal: monthGoal, seasonWeights: seasonWeights, revenueForPay: revenueForPay, yearReview: yearReview,
     KEY: KEY, MONTH_FIELDS: MONTH_FIELDS, num: num, uid: uid, monthKey: monthKey, emptyMonth: emptyMonth,
     KINDS: KINDS, splitTotals: splitTotals, activityTotals: activityTotals,
     normalize: normalize, sortMonths: sortMonths, load: load, persist: persist,

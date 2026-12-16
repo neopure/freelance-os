@@ -84,6 +84,8 @@
       if (line.action === 'fixed') used[line.month + line.fixedId] = true;
       /* URSSAF : l'app la calcule déjà d'après tes recettes, le prélèvement ne doit jamais être compté en plus. */
       if (!line.action && line.amount < 0 && /URSSAF/.test(line.key)) { line.action = 'ignore'; line.origin = 'urssaf'; line.retain = false; }
+      /* Virement vers un compte joint (« M X OU MME Y ») : proposé comme virement compte commun, et retenu. */
+      if (!line.action && line.amount < 0 && /^VIR/.test(line.key) && /\bOU (MME|MLLE|M|MR)\b/.test(line.key)) { line.action = 'joint'; line.origin = 'joint'; line.retain = true; }
       if (!line.category) line.category = guessCategory(line.key, line.action);
       line.near = line.action ? [] : C.fixedNear(state, line);
       return line;
@@ -106,6 +108,7 @@
       : l.origin === 'rule' ? '<span class="bk-badge rule">Règle</span>'
       : l.origin === 'fixed' ? '<span class="bk-badge fixed">Charge fixe reconnue</span>'
       : l.origin === 'urssaf' ? '<span class="bk-badge fixed">URSSAF · déjà calculée par l’app</span>'
+      : l.origin === 'joint' ? '<span class="bk-badge joint">Compte commun reconnu</span>'
       : !l.action ? '<span class="bk-badge todo">À classer</span>' : '';
     var hint = !l.action && l.near && l.near.length ? '<small class="bk-hint">Proche de : ' + l.near.map(function (f) { return esc(f.label) + ' (' + money(C.monthlyAmount(f)) + ')'; }).join(', ') + '</small>' : '';
     var controls = '';
@@ -252,12 +255,13 @@
   /* ---------- Bilan mensuel ---------- */
   /* Dépenses d'un mois d'après les lignes du relevé : remboursements déduits, charges fixes à part. */
   function monthSpending(m) {
-    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {}, indy = 0, income = {}, incomeTotal = 0, fromSavings = 0, toSavings = 0;
+    var lines = (m && m.bankLines) || [], cats = {}, fixed = 0, merchants = {}, indy = 0, joint = 0, income = {}, incomeTotal = 0, fromSavings = 0, toSavings = 0;
     lines.forEach(function (l) {
       var a = Math.abs(l.amount);
       if (l.action === 'fixed') { fixed += a; return; }
       if (l.action === 'ignore') return;
       if (l.action === 'indy') { indy += l.amount; return; }
+      if (l.action === 'joint') { joint += a; return; }
       if (l.action === 'from-savings') { fromSavings += Math.abs(l.amount); return; }
       if (l.action === 'to-savings') { toSavings += Math.abs(l.amount); return; }
       if (l.action === 'income') { var ic = (l.category || 'Rentrée · Autre').replace(/^Rentrée · /, ''); income[ic] = (income[ic] || 0) + Math.abs(l.amount); incomeTotal += Math.abs(l.amount); return; }
@@ -266,7 +270,7 @@
       if (sign > 0) { var key = C.bankKey(l.label).replace(/^(CB|PRLV SEPA|VIR INST|VIR SEPA|VIREMENT) /, ''); merchants[key] = merchants[key] || { label: key, total: 0, count: 0 }; merchants[key].total += a; merchants[key].count++; }
     });
     var total = Object.keys(cats).reduce(function (s, k) { return s + cats[k]; }, 0);
-    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length, indy: indy, income: income, incomeTotal: incomeTotal, fromSavings: fromSavings, toSavings: toSavings };
+    return { cats: cats, total: total, fixed: fixed, merchants: merchants, count: lines.length, joint: joint, indy: indy, income: income, incomeTotal: incomeTotal, fromSavings: fromSavings, toSavings: toSavings };
   }
   function resumeButton(monthKey) {
     var p = (state.bankPending || []).find(function (x) { return !monthKey || (x.months || []).indexOf(monthKey) !== -1; });
@@ -340,9 +344,9 @@
     list.forEach(function (x) { if (planLimits[x.label] && x.value > planLimits[x.label]) tips.unshift({ c: x.label, title: x.label, amount: x.value, text: money0(x.value - planLimits[x.label]) + ' au-dessus de ta limite de ' + money0(planLimits[x.label]) }); });
     var seenTip = {};
     tips = tips.filter(function (t) { if (seenTip[t.title]) return false; seenTip[t.title] = true; return true; });
-    var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.action !== 'to-savings' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
+    var top = (m.bankLines || []).filter(function (l) { return l.action !== 'ignore' && l.action !== 'fixed' && l.action !== 'to-savings' && l.action !== 'joint' && l.amount < 0; }).sort(function (a, b) { return a.amount - b.amount; }).slice(0, 5);
 
-    var out = cur.total + cur.fixed, inn = cur.indy + cur.incomeTotal, rest = inn - out;
+    var out = cur.total + cur.fixed + cur.joint, inn = cur.indy + cur.incomeTotal, rest = inn - out;
     var flowMax = Math.max(out, inn, 1);
     var pct = function (v, of) { return Math.max(0, Math.min(100, v / of * 100)); };
     var catRow = function (x) {
@@ -360,15 +364,19 @@
 
     /* L'addition du mois, la même que le chiffre de l'accueil : toutes les charges fixes comptent, y compris celles payées par Indy. */
     var t = C.calc(state, m), by = C.fixedByPayer(state, monthKey);
-    var payerNote = [['indy', 'sur Indy'], ['bank', 'sur ton compte'], ['other', 'ailleurs'], ['unknown', 'compte à préciser']].filter(function (p) { return by[p[0]] > 0.005; }).map(function (p) { return money0(by[p[0]]) + ' ' + p[1]; }).join(' · ');
+    var payerNote = [['indy', 'sur Indy'], ['bank', 'sur ton compte'], ['other', 'ailleurs'], ['unknown', 'compte à préciser']].filter(function (p) { return by[p[0]] > 0.005; }).map(function (p) { return money0(by[p[0]]) + ' ' + p[1]; }).join(' · ') +
+      (by.joint > 0.005 ? ' · hors ' + money0(by.joint) + ' payés par le compte commun' : '');
     /* Charges payées par le compte courant mais absentes du relevé de ce mois. */
     var missingFixed = by.list.filter(function (x) { return x.payer === 'bank' && x.fixed.frequency === 'monthly' && !(m.bankLines || []).some(function (l) { return l.action === 'fixed' && l.fixedId === x.fixed.id; }); });
     /* L'addition en image : ce qui est entré d'un côté, ce qui est parti de l'autre, le reste (ou le manque) au bout. */
     var inTotal = t.revenue + t.extra + t.vatDeduct;
+    /* Total versé sur le compte commun depuis janvier (jusqu'à ce mois). */
+    var jointYear = state.months.filter(function (x) { return x.month.slice(0, 4) === monthKey.slice(0, 4) && x.month <= monthKey; }).reduce(function (s, x) { return s + monthSpending(x).joint; }, 0);
     var parts = [
       { k: 'urssaf', label: 'URSSAF', value: t.urssaf, color: '#f59e0b', note: '' },
       { k: 'fixed', label: 'Charges fixes', value: t.fixed, color: '#139c93', note: payerNote },
-      { k: 'spent', label: 'Dépenses courantes', value: t.spent, color: '#9b45e0', note: 'relevé et saisies' },
+      { k: 'joint', label: 'Compte commun', value: cur.joint, color: '#2563eb', note: jointYear > cur.joint + 0.005 ? money0(jointYear) + ' versés depuis janvier' : 'loyer, courses du foyer' },
+      { k: 'spent', label: 'Dépenses courantes', value: t.spent - cur.joint, color: '#9b45e0', note: 'relevé et saisies' },
       { k: 'debits', label: 'Débits du mois', value: t.debits, color: '#e0457b', note: '' }
     ].filter(function (x) { return x.value > 0.005; });
     var outTotal = parts.reduce(function (s, x) { return s + x.value; }, 0);

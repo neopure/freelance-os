@@ -293,3 +293,16 @@ test('Charges : compte payeur choisi ou déduit du relevé', () => {
   const by = C.fixedByPayer(s, '2026-11');
   assert.equal(by.bank, 500); assert.equal(by.indy, 30); assert.equal(by.unknown, 20);
 });
+
+test('Compte commun : virement déduit, charges payées par le commun non déduites', () => {
+  const s = state({ months: [month('2026-11', { bnc: 3000 })], fixed: [{ id: 'loyer', label: 'Loyer', amount: 900, scope: 'perso', paidFrom: 'joint' }, { id: 'tel', label: 'Box', amount: 20, scope: 'perso' }] });
+  assert.equal(C.fixedTotal(s, 'perso', '2026-11'), 20);
+  const csv = '01/11/2026;0;;00000 TEST\n05/11/2026;-800;Virement;;VIR SEPA M TEST OU MME TEST;;;\n30/11/2026;-800;;00000 TEST\n';
+  const p = C.parseBankCsv(csv);
+  assert.equal(p.balanceOk, true);
+  assert.equal(C.fixedMatches(s, Object.assign({}, p.lines[0], { amount: -900 })).length, 0);
+  const before = C.calc(s, s.months[0]).pocket;
+  const r = C.applyBankImport(s, [Object.assign({}, p.lines[0], { action: 'joint' })]);
+  assert.ok(!r.error);
+  assert.equal(before - C.calc(s, s.months[0]).pocket, 800);
+});

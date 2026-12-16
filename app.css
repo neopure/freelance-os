@@ -832,3 +832,4 @@ body.apercu .pop-months button.on,body.apercu .pop-days button.on{background:var
 .bk-wf-tile b{display:block;margin-top:3px;font-size:18px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .bk-wf-tile small{display:block;margin-top:2px;font-size:11.5px;color:var(--muted)}.bk-wf-tile em{display:block;margin:4px 0 0;font-size:11.5px;white-space:normal}
 @media(max-width:760px){.bk-wf-tiles{order:1;grid-template-columns:1fr 1fr}.bk-flow{order:2}}
+.bk-badge.joint{background:#e8efff;color:#2453c7}.tag-payer.joint{background:#e8efff;color:#2453c7}

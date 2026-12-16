@@ -318,12 +318,12 @@ function fixedPeriod(f) {
   if (f.from) return 'dès ' + s(f.from);
   return '';
 }
-var PAYERS = { bank: 'Compte courant', indy: 'Indy', other: 'Autre compte' };
+var PAYERS = { bank: 'Compte courant', indy: 'Indy', joint: 'Compte commun', other: 'Autre compte' };
 function payerTag(f) { var p = C.fixedPayer(state, f); return p ? '<span class="tag tag-payer ' + p + '">' + PAYERS[p] + '</span>' : ''; }
 function payerChips() {
   var b = C.fixedByPayer(state, C.monthKey());
-  return ['indy', 'bank', 'other', 'unknown'].filter(function (k) { return b[k] > 0; }).map(function (k) {
-    return '<span class="chip">' + (k === 'unknown' ? 'Compte non précisé' : 'Sur ' + (k === 'bank' ? 'ton compte' : PAYERS[k])) + ' <b>' + money(b[k]) + '</b></span>';
+  return ['indy', 'bank', 'joint', 'other', 'unknown'].filter(function (k) { return b[k] > 0; }).map(function (k) {
+    return '<span class="chip">' + (k === 'unknown' ? 'Compte non précisé' : k === 'joint' ? 'Compte commun (non déduit)' : 'Sur ' + (k === 'bank' ? 'ton compte' : PAYERS[k])) + ' <b>' + money(b[k]) + '</b></span>';
   }).join('');
 }
 function viewFixed() {
@@ -727,7 +727,8 @@ function openFixed(id) {
     FOSUI.segField('frequency', 'Fréquence', [['monthly', 'Mensuelle'], ['annual', 'Annuelle'], ['total', 'Total à étaler']], f.frequency, true) +
     '<p class="field-hint full" data-total-hint' + (f.frequency === 'total' ? '' : ' hidden') + '>Montant total à régler, réparti sur les mois choisis ci-dessous. Ex. 1 680 € de septembre à décembre = 420 € par mois.</p>' +
     FOSUI.segField('scope', 'Type', [['pro', 'Pro'], ['perso', 'Perso']], f.scope) +
-    FOSUI.segField('paidFrom', 'Prélevée sur', [['bank', 'Compte courant'], ['indy', 'Indy'], ['other', 'Autre']], existing ? C.fixedPayer(state, existing) : (f.paidFrom || ''), true) +
+    FOSUI.segField('paidFrom', 'Prélevée sur', [['bank', 'Compte courant'], ['indy', 'Indy'], ['joint', 'Compte commun'], ['other', 'Autre']], existing ? C.fixedPayer(state, existing) : (f.paidFrom || ''), true) +
+    '<p class="field-hint full">Compte commun : la charge reste listée mais n’est pas déduite de ta poche, tes virements vers le compte commun la couvrent déjà.</p>' +
     FOSUI.monthField('from', 'À partir de', f.from || '', false, 'Toujours') +
     FOSUI.monthField('to', 'Jusqu’à', f.to || '', false, 'Sans fin') +
     '<div class="field full"><label>Catégorie</label><input type="hidden" name="category" value="' + esc(f.category) + '"><div class="segmented wrap" data-seg="category">' + cats.map(function (c) { return '<button type="button" data-v="' + esc(c) + '" class="' + (c === f.category ? 'on' : '') + '">' + esc(c) + '</button>'; }).join('') + '</div></div></div>';
